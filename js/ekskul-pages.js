@@ -9,14 +9,27 @@
 var EkskulPages = (function () {
   var state = {
     penggunaTab: 'sekolah',
+    pengaturanTab: 'role',
+    pengaturanRoleTab: 'sekolah',
+    gradeDraft: null,
     penilaian: { tanggal: '', sekolah_id: '', siswaIds: [], editingId: null },
+    penilaianPelatih: {
+      tanggal: '', sekolah_id: '', siswaIds: [],
+      nilai: {},        // { [siswaId]: { values:{}, kedisiplinan, tidak:{}, catatan_teknik, catatan_fisik, catatan_kedisiplinan, catatan } }
+      editingId: null
+    },
+    riwayatPelatih: { sekolah_id: '', siswa_id: '', dari: '', sampai: '' },
     absensi: { tanggal: '', sekolah_id: '', siswaIds: [], statusPerSiswa: {}, jam_mulai: '16:00', jam_selesai: '18:00', alasan: '', catatan: '' },
     pertandingan: { editId: null },
     filterHome: { sekolah_id: '', siswa_id: '', dari: '', sampai: '' },
-    filterPenilaian: { siswa_id: '', dari: '', sampai: '' },
+    filterPenilaian: { siswa_id: '', dari: '', sampai: '', grade: '', urut: 'nama' },
     filterAbsensi: { siswa_id: '', dari: '', sampai: '' },
     filterPertandingan: { siswa_id: '', turnamen: '', dari: '', sampai: '' }
   };
+
+  // Render ulang halaman yang sedang aktif (Pengguna / Pengaturan memakai
+  // tab & modal yang sama sehingga keduanya butuh tujuan render berbeda).
+  var renderUlang = null;
 
   function session() {
     return EkskulAuth.getSession() || {};
@@ -30,12 +43,26 @@ var EkskulPages = (function () {
     return session().role === 'siswa';
   }
 
+  function isPelatih() {
+    return session().role === 'pelatih';
+  }
+
   /* =====================  PEMBATASAN CAKUPAN DATA  ===================== */
-  // Sekolah & Guru Sekolah hanya melihat data milik sekolahnya sendiri.
+  // Pelatih Ekskul hanya melihat/menginput data sekolah yang ditautkan
+  // padanya; Sekolah & Guru Sekolah hanya milik sekolahnya sendiri;
   // Siswa/Siswi hanya melihat datanya sendiri.
   function scopedSchools() {
     var s = session();
     if (s.role === 'superadmin') return EkskulStore.all('schools');
+    if (s.role === 'pelatih') {
+      var set = {};
+      (s.sekolah_ids || []).forEach(function (id) {
+        set[id] = true;
+      });
+      return EkskulStore.where('schools', function (x) {
+        return set[x.id];
+      });
+    }
     return EkskulStore.where('schools', function (x) {
       return x.id === s.sekolah_id;
     });
@@ -61,6 +88,15 @@ var EkskulPages = (function () {
         return x.id === s.siswa_id;
       });
     }
+    if (s.role === 'pelatih') {
+      var set = {};
+      (s.sekolah_ids || []).forEach(function (id) {
+        set[id] = true;
+      });
+      return EkskulStore.where('students', function (x) {
+        return set[x.sekolah_id] && x.status !== 'nonaktif';
+      });
+    }
     return EkskulStore.where('students', function (x) {
       return x.sekolah_id === s.sekolah_id && x.status !== 'nonaktif';
     });
@@ -70,8 +106,20 @@ var EkskulPages = (function () {
   function assertSchoolAccess(sekolahId) {
     var s = session();
     if (s.role === 'superadmin') return true;
+    if (s.role === 'pelatih') {
+      if (!sekolahId || (s.sekolah_ids || []).indexOf(sekolahId) !== -1) return true;
+      throw new Error('Anda tidak memiliki akses ke data sekolah tersebut.');
+    }
     if (!sekolahId || sekolahId === s.sekolah_id) return true;
     throw new Error('Anda tidak memiliki akses ke data sekolah tersebut.');
+  }
+
+  // Hak akses tampilan role penonton (dijaga di UI dan di logika data).
+  function bolehTampil(bagian) {
+    var s = session();
+    if (s.role === 'superadmin' || s.role === 'pelatih') return true;
+    if (typeof EkskulSettings === 'undefined' || !EkskulSettings) return true;
+    return EkskulSettings.hakAkses(s.role, bagian);
   }
 
   function studentsByIds(ids) {
@@ -141,6 +189,9 @@ var EkskulPages = (function () {
   /* =====================  PENILAIAN (SUPERADMIN)  ===================== */
 
   function pagePenilaian(root) {
+    if (isPelatih()) {
+      return pagePenilaianPelatih(root);
+    }
     if (!isSuperadmin()) {
       return pagePenilaianView(root);
     }
@@ -389,9 +440,12 @@ var EkskulPages = (function () {
         return '<div class="baris-parameter">' +
           '<div class="grow"><b>' + Utils.esc(p.nama) + '</b><span>ID: ' + Utils.esc(p.id) + '</span></div>' +
           (p.aktif ? UI.badge('Aktif', 'ok') : UI.badge('Nonaktif', 'muted')) +
-          '<button type="button" class="btn btn-sm btn-secondary" data-edit-param="' + Utils.esc(p.id) + '">Ubah Nama</button>' +
-          '<button type="button" class="btn btn-sm ' + (p.aktif ? 'btn-danger' : 'btn-secondary') + '" data-toggle-param="' + Utils.esc(p.id) + '">' +
-          (p.aktif ? 'Nonaktifkan' : 'Aktifkan') + '</button>' +
+          (isSuperadmin() ?
+            '<button type="button" class="btn btn-sm btn-secondary" data-edit-param="' + Utils.esc(p.id) + '">Ubah Nama</button>' +
+            '<button type="button" class="btn btn-sm ' + (p.aktif ? 'btn-danger' : 'btn-secondary') + '" data-toggle-param="' + Utils.esc(p.id) + '">' +
+            (p.aktif ? 'Nonaktifkan' : 'Aktifkan') + '</button>' +
+            '<button type="button" class="btn btn-sm btn-danger" data-hapus-param="' + Utils.esc(p.id) + '">Hapus</button>'
+            : '<span class="small muted">Hanya Superadmin yang dapat mengubah</span>') +
           '</div>';
       }).join('');
 
@@ -451,6 +505,442 @@ var EkskulPages = (function () {
         Utils.toast('Nama parameter diperbarui.', 'success');
         UI.closeModal('modal-parameter');
         if (onDone) onDone();
+      });
+    });
+
+    host.querySelectorAll('[data-hapus-param]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var p = EkskulStore.find('parameters', btn.getAttribute('data-hapus-param'));
+        if (!p) return;
+        UI.confirmDialog('Hapus parameter "' + p.nama + '"? Nilai lama tetap tersimpan di riwayat (tampil sebagai "Parameter lama").', 'Konfirmasi Hapus Parameter').then(function (ok) {
+          if (!ok) return;
+          EkskulStore.remove('parameters', p.id);
+          Utils.toast('Parameter "' + p.nama + '" dihapus.', 'success');
+          UI.closeModal('modal-parameter');
+          if (onDone) onDone();
+        });
+      });
+    });
+  }
+
+  /* =====================  PENILAIAN (PELATIH EKSKUL)  ===================== */
+  // Form multi-siswa: tiap siswa punya panel nilai sendiri (entri tersimpan
+  // terpisah per siswa) dengan pemilih angka 1-10 sekali sentuh. Parameter
+  // wajib diisi atau ditandai "tidak dinilai".
+
+  function nilaiAwalSiswa(siswaId, tanggal) {
+    var st = state.penilaianPelatih;
+    if (st.nilai[siswaId]) return st.nilai[siswaId];
+    var existing = EkskulStore.findOne('assessments', function (a) {
+      return a.siswa_id === siswaId && a.tanggal === tanggal;
+    });
+    var data = {
+      values: {}, tidak: {}, kedisiplinan: 0, tidakKedis: false,
+      catatan_teknik: '', catatan_fisik: '', catatan_kedisiplinan: '', catatan: ''
+    };
+    if (existing) {
+      data.values = Object.assign({}, existing.values || {});
+      if (existing.kedisiplinan !== undefined && existing.kedisiplinan !== null && existing.kedisiplinan !== '') {
+        data.kedisiplinan = Number(existing.kedisiplinan) || 0;
+      } else {
+        data.tidakKedis = true;
+      }
+      data.catatan_teknik = existing.catatan_teknik || '';
+      data.catatan_fisik = existing.catatan_fisik || '';
+      data.catatan_kedisiplinan = existing.catatan_kedisiplinan || '';
+      data.catatan = existing.catatan || '';
+      // Parameter aktif yang tidak punya nilai tercatat sebagai "tidak dinilai".
+      EkskulData.parameters(null, true).forEach(function (p) {
+        if (data.values[p.id] === undefined) data.tidak[p.id] = true;
+      });
+    }
+    st.nilai[siswaId] = data;
+    return data;
+  }
+
+  function panelSiswaHtml(siswa, data, paramsTeknik, paramsFisik) {
+    function barisParam(p) {
+      return EkskulUI.skala10('n_' + siswa.id + '_' + p.id, p.nama, {
+        value: data.tidak[p.id] ? 0 : data.values[p.id],
+        tidakDinilai: !!data.tidak[p.id]
+      });
+    }
+    return '<div class="panel-siswa" data-panel-siswa="' + Utils.esc(siswa.id) + '">' +
+      '<div class="panel-siswa-head">' + UI.avatar(siswa, 36) +
+      '<div class="grow"><b>' + Utils.esc(siswa.nama) + '</b>' +
+      '<span>' + Utils.esc((siswa.id_siswa || '') + ' · Kelas ' + (siswa.kelas || '-')) + '</span></div>' +
+      (EkskulStore.findOne('assessments', function (a) {
+        return a.siswa_id === siswa.id && a.tanggal === state.penilaianPelatih.tanggal;
+      }) ? UI.badge('Mode edit', 'warn') : '') +
+      '</div>' +
+      '<div class="mb-1"><b>Teknik</b></div>' +
+      paramsTeknik.map(barisParam).join('') +
+      '<div class="field"><label class="label">Catatan Teknik (opsional)</label>' +
+      '<input class="input" type="text" data-catatan="catatan_teknik" value="' + Utils.esc(data.catatan_teknik) + '" placeholder="misal: lob perlu ditinggikan"></div>' +
+      '<div class="mb-1 mt-2"><b>Fisik</b></div>' +
+      paramsFisik.map(barisParam).join('') +
+      '<div class="field"><label class="label">Catatan Fisik (opsional)</label>' +
+      '<input class="input" type="text" data-catatan="catatan_fisik" value="' + Utils.esc(data.catatan_fisik) + '" placeholder="misal: kecepatan kaki membaik"></div>' +
+      '<div class="mb-1 mt-2"><b>Kedisiplinan</b></div>' +
+      EkskulUI.skala10('n_' + siswa.id + '_' + EkskulConfig.KEDISIPLINAN_ID, 'Kedisiplinan', {
+        value: data.tidakKedis ? 0 : data.kedisiplinan,
+        tidakDinilai: !!data.tidakKedis
+      }) +
+      '<div class="field"><label class="label">Catatan Kedisiplinan (opsional)</label>' +
+      '<input class="input" type="text" data-catatan="catatan_kedisiplinan" value="' + Utils.esc(data.catatan_kedisiplinan) + '" placeholder="misal: datang tepat waktu"></div>' +
+      '<div class="field"><label class="label">Catatan untuk Siswa (opsional)</label>' +
+      '<textarea class="input" rows="2" data-catatan="catatan" placeholder="Catatan umum latihan siswa ini.">' + Utils.esc(data.catatan) + '</textarea></div>' +
+      '</div>';
+  }
+
+  // Baca kembali isi panel dari DOM ke state (dipanggil sebelum render ulang).
+  function kumpulkanPanel(root) {
+    var st = state.penilaianPelatih;
+    root.querySelectorAll('[data-panel-siswa]').forEach(function (panel) {
+      var sid = panel.getAttribute('data-panel-siswa');
+      var data = st.nilai[sid] || { values: {}, tidak: {}, kedisiplinan: 0, tidakKedis: false };
+      var values = {};
+      var tidak = {};
+      panel.querySelectorAll('[data-skala10-row]').forEach(function (row) {
+        var name = row.getAttribute('data-skala10-row');
+        var input = row.querySelector('[data-skala10-value]');
+        var lewat = row.querySelector('[data-skala10-lewat]');
+        var v = input ? Number(input.value) : 0;
+        var idParam = name.indexOf('n_' + sid + '_') === 0 ? name.slice(('n_' + sid + '_').length) : '';
+        if (!idParam) return;
+        if (lewat && lewat.checked) {
+          tidak[idParam] = true;
+          return;
+        }
+        if (v >= 1 && v <= 10) values[idParam] = v;
+      });
+      data.values = values;
+      data.tidak = tidak;
+      data.kedisiplinan = values[EkskulConfig.KEDISIPLINAN_ID] || 0;
+      data.tidakKedis = !!tidak[EkskulConfig.KEDISIPLINAN_ID];
+      delete data.values[EkskulConfig.KEDISIPLINAN_ID];
+      delete data.tidak[EkskulConfig.KEDISIPLINAN_ID];
+      panel.querySelectorAll('[data-catatan]').forEach(function (inp) {
+        data[inp.getAttribute('data-catatan')] = inp.value;
+      });
+      st.nilai[sid] = data;
+    });
+  }
+
+  function pagePenilaianPelatih(root) {
+    var st = state.penilaianPelatih;
+    var s = session();
+    if (!st.tanggal) st.tanggal = Utils.todayISO();
+
+    var sekolahList = scopedSchools().filter(function (x) {
+      return x.status === 'aktif';
+    }).sort(function (a, b) {
+      return String(a.nama).localeCompare(String(b.nama));
+    });
+    if (!st.sekolah_id || !sekolahList.some(function (x) { return x.id === st.sekolah_id; })) {
+      st.sekolah_id = sekolahList.length ? sekolahList[0].id : '';
+    }
+
+    var siswaList = st.sekolah_id
+      ? EkskulStore.where('students', function (x) {
+        return x.sekolah_id === st.sekolah_id && x.status !== 'nonaktif';
+      })
+      : [];
+
+    var paramsTeknik = EkskulData.parameters('teknik', true);
+    var paramsFisik = EkskulData.parameters('fisik', true);
+
+    var editing = st.editingId ? EkskulStore.find('assessments', st.editingId) : null;
+
+    var html = UI.pageHeader('Input Penilaian', 'Skala 1 sampai 10. Setiap siswa memiliki nilai sendiri yang bisa disesuaikan sebelum disimpan.') +
+      '<div class="card">' +
+      '<div class="card-title">' + UI.icon('clipboard', 22) + 'Data Latihan</div>' +
+      '<div class="filter-ekskul cols-2">' +
+      '<div class="field"><label class="label" for="pp-tanggal">Tanggal Latihan <span class="req">*</span></label>' +
+      '<input class="input" type="date" id="pp-tanggal" value="' + Utils.esc(st.tanggal) + '"></div>' +
+      '<div class="field"><label class="label" for="pp-sekolah">Sekolah <span class="req">*</span></label>' +
+      '<select class="input" id="pp-sekolah"' + (sekolahList.length > 1 ? '' : ' disabled') + '>' +
+      sekolahList.map(function (x) {
+        return '<option value="' + Utils.esc(x.id) + '"' + (x.id === st.sekolah_id ? ' selected' : '') + '>' + Utils.esc(x.nama) + '</option>';
+      }).join('') +
+      '</select>' +
+      '<div class="help">Hanya sekolah yang dilatih Anda.</div></div>' +
+      '</div>' +
+      '<div class="field"><label class="label">Siswa/Siswi <span class="req">*</span></label>' +
+      '<p class="hint-kecil">Cari lalu centang satu atau beberapa siswa. Nilai tiap siswa dapat disesuaikan pada panel di bawah.</p>' +
+      EkskulUI.pickerHtml({ id: 'pp-siswa', siswa: siswaList, selected: st.siswaIds, label: 'Pilih siswa/siswi' }) +
+      '</div>' +
+      (st.siswaIds.length ? '<div class="mt-1" id="pp-chips">' + EkskulUI.chipsSiswa(st.siswaIds) + '</div>' : '<div class="mt-1" id="pp-chips"></div>') +
+      '</div>';
+
+    if (!sekolahList.length) {
+      html += '<div class="card mt-2">' + UI.emptyState('Belum ada sekolah yang ditautkan ke akun Anda. Hubungi Superadmin.', 'alert') + '</div>';
+    }
+
+    if (st.siswaIds.length) {
+      var sudahAda = st.siswaIds.filter(function (id) {
+        return EkskulStore.findOne('assessments', function (a) {
+          return a.siswa_id === id && a.tanggal === st.tanggal;
+        });
+      });
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('edit', 22) + 'Nilai per Siswa (skala 1 - 10)</div>' +
+        (sudahAda.length ? '<div class="pesan-panel warn"><b>Mode edit untuk ' + sudahAda.length + ' siswa</b>' +
+          'Siswa berikut sudah punya penilaian pada tanggal ini dan akan diperbarui: ' +
+          Utils.esc(sudahAda.map(function (id) {
+            var sx = EkskulStore.find('students', id);
+            return sx ? sx.nama : id;
+          }).join(', ')) + '.</div>' : '') +
+        '<div class="flex gap-1 flex-wrap mb-2">' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-tambah-param="teknik">' + UI.icon('plus', 18) + 'Tambah Parameter Teknik</button>' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-tambah-param="fisik">' + UI.icon('plus', 18) + 'Tambah Parameter Fisik</button>' +
+        (st.siswaIds.length > 1 ? '<button type="button" class="btn btn-ghost btn-sm" id="pp-salin">Salin Nilai Siswa Pertama ke Semua</button>' : '') +
+        '</div>' +
+        '<p class="hint-kecil">Setiap parameter wajib diisi, atau tandai <b>Tidak dinilai</b> bila tidak dilatih hari itu (tidak ikut dihitung).</p>' +
+        st.siswaIds.map(function (id) {
+          var sx = EkskulStore.find('students', id);
+          if (!sx) return '';
+          return panelSiswaHtml(sx, nilaiAwalSiswa(id, st.tanggal), paramsTeknik, paramsFisik);
+        }).join('') +
+        '<button type="button" class="btn btn-block mt-2" id="pp-simpan">' + UI.icon('save', 18) +
+        (editing ? 'Perbarui Penilaian' : 'Simpan Penilaian') + '</button>' +
+        (editing ? '<button type="button" class="btn btn-ghost btn-block mt-1" id="pp-batal-edit">Batalkan Mode Edit</button>' : '') +
+        '</div>';
+    }
+
+    root.innerHTML = html;
+    EkskulUI.bindSkala10(root);
+
+    var picker = EkskulUI.bindPicker('pp-siswa', function (ids) {
+      kumpulkanPanel(root);
+      st.siswaIds = ids;
+      // Panel nilai bersifat per siswa -> render ulang setiap perubahan pilihan
+      // (nilai yang sudah diketik dipertahankan lewat kumpulkanPanel).
+      pagePenilaianPelatih(root);
+    });
+
+    root.querySelector('#pp-tanggal').addEventListener('change', function (e) {
+      st.tanggal = e.target.value;
+      st.nilai = {};
+      if (st.siswaIds.length) pagePenilaianPelatih(root);
+    });
+    root.querySelector('#pp-sekolah').addEventListener('change', function (e) {
+      st.sekolah_id = e.target.value;
+      st.siswaIds = [];
+      st.nilai = {};
+      pagePenilaianPelatih(root);
+    });
+
+    var batalEdit = root.querySelector('#pp-batal-edit');
+    if (batalEdit) {
+      batalEdit.addEventListener('click', function () {
+        st.editingId = null;
+        st.nilai = {};
+        pagePenilaianPelatih(root);
+      });
+    }
+
+    var salin = root.querySelector('#pp-salin');
+    if (salin) {
+      salin.addEventListener('click', function () {
+        kumpulkanPanel(root);
+        var sumber = st.nilai[st.siswaIds[0]];
+        if (!sumber) return;
+        st.siswaIds.slice(1).forEach(function (id) {
+          st.nilai[id] = JSON.parse(JSON.stringify(sumber));
+        });
+        Utils.toast('Nilai siswa pertama disalin ke semua siswa. Silakan sesuaikan bila perlu.', 'success');
+        pagePenilaianPelatih(root);
+      });
+    }
+
+    root.querySelectorAll('[data-tambah-param]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        kumpulkanPanel(root);
+        modalTambahParameter(btn.getAttribute('data-tambah-param'), function () {
+          pagePenilaianPelatih(root);
+        });
+      });
+    });
+
+    var simpanBtn = root.querySelector('#pp-simpan');
+    if (simpanBtn) {
+      simpanBtn.addEventListener('click', UI.preventDouble(function () {
+        kumpulkanPanel(root);
+        if (!st.tanggal) {
+          Utils.toast('Tanggal latihan wajib diisi.', 'danger');
+          return;
+        }
+        if (!st.siswaIds.length) {
+          Utils.toast('Pilih minimal satu siswa terlebih dahulu.', 'danger');
+          return;
+        }
+        var paramsAktif = EkskulData.parameters(null, true);
+        var galatSiswa = [];
+        st.siswaIds.forEach(function (id) {
+          var d = st.nilai[id] || {};
+          var belum = paramsAktif.filter(function (p) {
+            return d.values[p.id] === undefined && !d.tidak[p.id];
+          });
+          if (!d.tidakKedis && !(d.kedisiplinan >= 1 && d.kedisiplinan <= 10)) {
+            belum.push({ nama: 'Kedisiplinan' });
+          }
+          if (belum.length) {
+            var sx = EkskulStore.find('students', id);
+            galatSiswa.push((sx ? sx.nama : id) + ': ' + belum.map(function (p) {
+              return p.nama;
+            }).join(', '));
+          }
+        });
+        if (galatSiswa.length) {
+          Utils.toast('Lengkapi nilai atau tandai "Tidak dinilai" — ' + galatSiswa.join('; '), 'danger');
+          return;
+        }
+
+        var tersimpan = 0;
+        var diperbarui = 0;
+        st.siswaIds.forEach(function (sid) {
+          var d = st.nilai[sid] || {};
+          var payload = {
+            values: d.values,
+            kedisiplinan: d.tidakKedis ? '' : d.kedisiplinan,
+            catatan_teknik: d.catatan_teknik || '',
+            catatan_fisik: d.catatan_fisik || '',
+            catatan_kedisiplinan: d.catatan_kedisiplinan || '',
+            catatan: d.catatan || '',
+            diinput_oleh: s.userId || '',
+            diinput_peran: 'pelatih',
+            pelatih_id: s.userId || ''
+          };
+          var existing = EkskulStore.findOne('assessments', function (a) {
+            return a.siswa_id === sid && a.tanggal === st.tanggal;
+          });
+          if (existing) {
+            EkskulStore.update('assessments', existing.id, payload);
+            diperbarui++;
+          } else {
+            EkskulStore.insert('assessments', Object.assign({
+              siswa_id: sid,
+              tanggal: st.tanggal
+            }, payload));
+            tersimpan++;
+          }
+        });
+        Utils.toast('Penilaian tersimpan: ' + tersimpan + ' baru, ' + diperbarui + ' diperbarui.', 'success');
+        st.editingId = null;
+        st.nilai = {};
+        pagePenilaianPelatih(root);
+      }));
+    }
+  }
+
+  /* =====================  RIWAYAT PENILAIAN (PELATIH)  ===================== */
+
+  function pageRiwayatPenilaian(root) {
+    var f = state.riwayatPelatih;
+    var sekolahList = scopedSchools().sort(function (a, b) {
+      return String(a.nama).localeCompare(String(b.nama));
+    });
+    if (f.sekolah_id && !sekolahList.some(function (x) { return x.id === f.sekolah_id; })) f.sekolah_id = '';
+    var siswaList = f.sekolah_id
+      ? EkskulStore.where('students', function (x) { return x.sekolah_id === f.sekolah_id; })
+      : scopedStudents();
+
+    var rowsData = EkskulStore.where('assessments', function (a) {
+      var sx = EkskulStore.find('students', a.siswa_id);
+      if (!sx) return false;
+      if (!isSuperadmin()) {
+        var s = session();
+        if (s.role === 'pelatih') {
+          if ((s.sekolah_ids || []).indexOf(sx.sekolah_id) === -1) return false;
+        }
+      }
+      if (f.sekolah_id && sx.sekolah_id !== f.sekolah_id) return false;
+      if (f.siswa_id && a.siswa_id !== f.siswa_id) return false;
+      if (f.dari && a.tanggal < f.dari) return false;
+      if (f.sampai && a.tanggal > f.sampai) return false;
+      return true;
+    }).sort(function (a, b) {
+      return a.tanggal < b.tanggal ? 1 : a.tanggal > b.tanggal ? -1 : 0;
+    });
+
+    var rows = rowsData.map(function (a) {
+      var sx = EkskulStore.find('students', a.siswa_id) || {};
+      var r = EkskulHitung.ringkasanPenilaian([sx], a.tanggal, a.tanggal);
+      var milikSendiri = a.diinput_oleh === session().userId;
+      return '<td>' + Utils.esc(Utils.fmtDate(a.tanggal)) + '</td>' +
+        '<td><b>' + Utils.esc(sx.nama || '-') + '</b><div class="small muted">' + Utils.esc(sx.id_siswa || '') + '</div></td>' +
+        '<td>' + Utils.esc(EkskulData.namaSekolah(sx.sekolah_id)) + '</td>' +
+        r.per_kategori.map(function (k) {
+          return '<td class="align-center">' + EkskulUI.pctGrade(k.persen) + '</td>';
+        }).join('') +
+        '<td class="align-center">' + EkskulUI.pctGrade(r.keseluruhan) + '</td>' +
+        '<td class="small">' + Utils.esc(a.catatan || '-') + '</td>' +
+        (isPelatih() ? '<td class="align-right">' +
+          (milikSendiri
+            ? '<button type="button" class="btn btn-sm btn-secondary" data-rp-edit="' + Utils.esc(a.id) + '">Edit</button> ' +
+            '<button type="button" class="btn btn-sm btn-danger" data-rp-hapus="' + Utils.esc(a.id) + '">Hapus</button>'
+            : '<span class="small muted">Diinput pelatih lain</span>') +
+          '</td>' : '');
+    });
+
+    var html = UI.pageHeader('Riwayat Penilaian', 'Filter dan kelola penilaian yang telah diinput.') +
+      '<div class="card">' +
+      '<div class="card-title">' + UI.icon('search', 22) + 'Filter</div>' +
+      '<div class="filter-ekskul cols-4">' +
+      '<div class="field"><label class="label" for="rp-sekolah">Sekolah</label>' +
+      '<select class="input" id="rp-sekolah" data-filter="sekolah_id">' +
+      '<option value="">-- Semua sekolah --</option>' +
+      sekolahList.map(function (x) {
+        return '<option value="' + Utils.esc(x.id) + '"' + (x.id === f.sekolah_id ? ' selected' : '') + '>' + Utils.esc(x.nama) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><label class="label" for="rp-siswa">Siswa</label>' +
+      '<select class="input" id="rp-siswa" data-filter="siswa_id">' + siswaOptions(siswaList, f.siswa_id) + '</select></div>' +
+      periodeHtml('rp', f.dari, f.sampai) +
+      '</div></div>';
+
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('clipboard', 22) + 'Daftar Penilaian</div>' +
+      UI.table([
+        { label: 'Tanggal' }, { label: 'Siswa' }, { label: 'Sekolah' },
+        { label: 'Teknik', align: 'center' }, { label: 'Fisik', align: 'center' },
+        { label: 'Kedisiplinan', align: 'center' }, { label: 'Keseluruhan', align: 'center' },
+        { label: 'Catatan' }
+      ].concat(isPelatih() ? [{ label: 'Aksi', align: 'right' }] : []), rows,
+        { empty: 'Belum ada penilaian.' }) +
+      '</div>';
+
+    root.innerHTML = html;
+
+    bindFilter(root.querySelector('.filter-ekskul'), function (key, value) {
+      f[key] = value;
+      if (key === 'sekolah_id') f.siswa_id = '';
+      pageRiwayatPenilaian(root);
+    });
+
+    root.querySelectorAll('[data-rp-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var a = EkskulStore.find('assessments', btn.getAttribute('data-rp-edit'));
+        if (!a) return;
+        var sx = EkskulStore.find('students', a.siswa_id);
+        var st = state.penilaianPelatih;
+        st.editingId = a.id;
+        st.tanggal = a.tanggal;
+        st.sekolah_id = sx ? sx.sekolah_id : '';
+        st.siswaIds = [a.siswa_id];
+        st.nilai = {};
+        EkskulApp.go('penilaian');
+      });
+    });
+
+    root.querySelectorAll('[data-rp-hapus]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        UI.confirmDialog('Hapus penilaian ini? Data yang dihapus tidak bisa dikembalikan.', 'Konfirmasi Hapus').then(function (ok) {
+          if (!ok) return;
+          EkskulStore.remove('assessments', btn.getAttribute('data-rp-hapus'));
+          Utils.toast('Penilaian dihapus.', 'success');
+          pageRiwayatPenilaian(root);
+        });
       });
     });
   }
@@ -954,7 +1444,16 @@ var EkskulPages = (function () {
 
   /* =====================  PENGGUNA (SUPERADMIN)  ===================== */
 
+  // Render ulang halaman pemakai tab/modal bersama (Pengguna / Pengaturan).
+  function refreshAktif(root) {
+    var fn = renderUlang || pagePengguna;
+    fn(root);
+  }
+
   function pagePengguna(root) {
+    // Bila dipanggil dari halaman Pengaturan, renderUlang sudah di-set oleh
+    // pagePengaturan sehingga tombol/tabel yang sama kembali ke sana.
+    renderUlang = null;
     if (!isSuperadmin()) {
       root.innerHTML = UI.pageHeader('Pengguna', 'Menu ini hanya untuk Superadmin.') +
         '<div class="card">' + UI.emptyState('Anda tidak memiliki akses ke menu ini.', 'alert') + '</div>';
@@ -979,7 +1478,7 @@ var EkskulPages = (function () {
     root.querySelectorAll('[data-tab]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.penggunaTab = btn.getAttribute('data-tab');
-        pagePengguna(root);
+        refreshAktif(root);
       });
     });
 
@@ -1023,7 +1522,7 @@ var EkskulPages = (function () {
       btn.addEventListener('click', function () {
         EkskulStore.update('schools', btn.getAttribute('data-setujui'), { status: 'aktif' });
         Utils.toast('Sekolah disetujui. Akunnya kini bisa digunakan untuk masuk.', 'success');
-        pagePengguna(root);
+        refreshAktif(root);
       });
     });
     root.querySelectorAll('[data-tolak]').forEach(function (btn) {
@@ -1032,7 +1531,7 @@ var EkskulPages = (function () {
           if (!ok) return;
           EkskulStore.update('schools', btn.getAttribute('data-tolak'), { status: 'ditolak' });
           Utils.toast('Pendaftaran sekolah ditolak.', 'success');
-          pagePengguna(root);
+          refreshAktif(root);
         });
       });
     });
@@ -1042,19 +1541,19 @@ var EkskulPages = (function () {
         if (!s) return;
         EkskulStore.update('schools', s.id, { status: s.status === 'aktif' ? 'nonaktif' : 'aktif' });
         Utils.toast('Status sekolah diperbarui.', 'success');
-        pagePengguna(root);
+        refreshAktif(root);
       });
     });
     root.querySelectorAll('[data-edit-sekolah]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var s = EkskulStore.find('schools', btn.getAttribute('data-edit-sekolah'));
         if (!s) return;
-        modalEditSekolah(s, function () { pagePengguna(root); });
+        modalEditSekolah(s, function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-reset-sekolah]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalResetPassword('schools', btn.getAttribute('data-reset-sekolah'), function () { pagePengguna(root); });
+        modalResetPassword('schools', btn.getAttribute('data-reset-sekolah'), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-hapus-sekolah]').forEach(function (btn) {
@@ -1071,14 +1570,14 @@ var EkskulPages = (function () {
           });
           EkskulStore.remove('schools', id);
           Utils.toast('Sekolah dihapus.', 'success');
-          pagePengguna(root);
+          refreshAktif(root);
         });
       });
     });
     var tambah = root.querySelector('[data-tambah-sekolah]');
     if (tambah) {
       tambah.addEventListener('click', function () {
-        modalFormSekolah(null, function () { pagePengguna(root); });
+        modalFormSekolah(null, function () { refreshAktif(root); });
       });
     }
   }
@@ -1177,11 +1676,20 @@ var EkskulPages = (function () {
 
   function tabGuru() {
     var rows = EkskulStore.all('teachers').map(function (t) {
-      return '<td><b>' + Utils.esc(t.nama) + '</b></td>' +
+      var statusTampil = t.status === 'menunggu'
+        ? UI.badge('Menunggu Persetujuan', 'warn')
+        : t.status === 'ditolak'
+          ? UI.badge('Ditolak', 'danger')
+          : t.status === 'nonaktif' ? UI.badge('Nonaktif', 'muted') : UI.badge('Aktif', 'ok');
+      return '<td><b>' + Utils.esc(t.nama) + '</b>' + (t.no_hp ? '<div class="small muted">' + Utils.esc(t.no_hp) + '</div>' : '') + '</td>' +
         '<td>' + Utils.esc(EkskulData.namaSekolah(t.sekolah_id)) + '</td>' +
         '<td>' + Utils.esc(t.username || '-') + '</td>' +
-        '<td class="align-center">' + (t.status === 'nonaktif' ? UI.badge('Nonaktif', 'muted') : UI.badge('Aktif', 'ok')) + '</td>' +
+        '<td class="align-center">' + statusTampil + '</td>' +
         '<td class="align-right">' +
+        (t.status === 'menunggu'
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-setujui-guru="' + Utils.esc(t.id) + '">Setujui</button> ' +
+          '<button type="button" class="btn btn-sm btn-danger" data-tolak-guru="' + Utils.esc(t.id) + '">Tolak</button> '
+          : '') +
         '<button type="button" class="btn btn-sm btn-secondary" data-edit-guru="' + Utils.esc(t.id) + '">Edit</button> ' +
         '<button type="button" class="btn btn-sm btn-secondary" data-toggle-guru="' + Utils.esc(t.id) + '">' +
         (t.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button> ' +
@@ -1191,7 +1699,7 @@ var EkskulPages = (function () {
     });
     return '<div class="card mt-2">' +
       '<div class="page-head"><div><h2 class="page-title">Guru Sekolah</h2>' +
-      '<p class="page-subtitle">Akun guru hanya dapat melihat data sekolahnya sendiri.</p></div>' +
+      '<p class="page-subtitle">Akun guru hanya dapat melihat data sekolahnya sendiri. Pendaftaran mandiri berstatus "Menunggu Persetujuan" sampai disetujui.</p></div>' +
       '<div class="page-actions"><button type="button" class="btn" data-tambah-guru>' + UI.icon('plus', 18) + 'Tambah Guru</button></div></div>' +
       UI.table([{ label: 'Nama Guru' }, { label: 'Sekolah' }, { label: 'Nama Pengguna' }, { label: 'Status', align: 'center' }, { label: 'Aksi', align: 'right' }],
         rows, { empty: 'Belum ada akun guru.' }) +
@@ -1200,10 +1708,27 @@ var EkskulPages = (function () {
 
   function bindTabGuru(root) {
     var tambah = root.querySelector('[data-tambah-guru]');
-    if (tambah) tambah.addEventListener('click', function () { modalFormGuru(null, function () { pagePengguna(root); }); });
+    if (tambah) tambah.addEventListener('click', function () { modalFormGuru(null, function () { refreshAktif(root); }); });
+    root.querySelectorAll('[data-setujui-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        EkskulStore.update('teachers', btn.getAttribute('data-setujui-guru'), { status: 'aktif' });
+        Utils.toast('Akun guru disetujui. Kini bisa dipakai untuk masuk.', 'success');
+        refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-tolak-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        UI.confirmDialog('Tolak pendaftaran guru ini?', 'Konfirmasi Penolakan').then(function (ok) {
+          if (!ok) return;
+          EkskulStore.update('teachers', btn.getAttribute('data-tolak-guru'), { status: 'ditolak' });
+          Utils.toast('Pendaftaran guru ditolak.', 'success');
+          refreshAktif(root);
+        });
+      });
+    });
     root.querySelectorAll('[data-edit-guru]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalFormGuru(EkskulStore.find('teachers', btn.getAttribute('data-edit-guru')), function () { pagePengguna(root); });
+        modalFormGuru(EkskulStore.find('teachers', btn.getAttribute('data-edit-guru')), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-toggle-guru]').forEach(function (btn) {
@@ -1212,12 +1737,12 @@ var EkskulPages = (function () {
         if (!t) return;
         EkskulStore.update('teachers', t.id, { status: t.status === 'nonaktif' ? 'aktif' : 'nonaktif' });
         Utils.toast('Status guru diperbarui.', 'success');
-        pagePengguna(root);
+        refreshAktif(root);
       });
     });
     root.querySelectorAll('[data-reset-guru]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalResetPassword('teachers', btn.getAttribute('data-reset-guru'), function () { pagePengguna(root); });
+        modalResetPassword('teachers', btn.getAttribute('data-reset-guru'), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-hapus-guru]').forEach(function (btn) {
@@ -1226,7 +1751,7 @@ var EkskulPages = (function () {
           if (!ok) return;
           EkskulStore.remove('teachers', btn.getAttribute('data-hapus-guru'));
           Utils.toast('Akun guru dihapus.', 'success');
-          pagePengguna(root);
+          refreshAktif(root);
         });
       });
     });
@@ -1238,6 +1763,8 @@ var EkskulPages = (function () {
     });
     var body = '<div class="field"><label class="label" for="gr-nama">Nama Guru <span class="req">*</span></label>' +
       '<input class="input" type="text" id="gr-nama" value="' + Utils.esc(existing ? existing.nama : '') + '"></div>' +
+      '<div class="field"><label class="label" for="gr-no-hp">No. HP (opsional)</label>' +
+      '<input class="input" type="text" id="gr-no-hp" value="' + Utils.esc(existing ? (existing.no_hp || '') : '') + '"></div>' +
       '<div class="field"><label class="label" for="gr-sekolah">Sekolah <span class="req">*</span></label>' +
       '<select class="input" id="gr-sekolah">' +
       '<option value="">-- Pilih sekolah --</option>' +
@@ -1262,6 +1789,7 @@ var EkskulPages = (function () {
 
     host.querySelector('#gr-simpan').addEventListener('click', UI.preventDouble(function () {
       var nama = host.querySelector('#gr-nama').value.trim();
+      var noHp = host.querySelector('#gr-no-hp').value.trim();
       var sekolahId = host.querySelector('#gr-sekolah').value;
       var username = host.querySelector('#gr-username').value.trim();
       var err = host.querySelector('#gr-error');
@@ -1284,6 +1812,7 @@ var EkskulPages = (function () {
         EkskulAuth.hash(password, salt).then(function (hash) {
           EkskulStore.insert('teachers', {
             nama: nama,
+            no_hp: noHp,
             sekolah_id: sekolahId,
             username: EkskulAuth.normalizeUsername(username),
             password_hash: hash,
@@ -1295,12 +1824,12 @@ var EkskulPages = (function () {
           if (onDone) onDone();
         });
       } else {
-        if (EkskulAuth.normalizeUsername(username) !== existing.username && EkskulData.usernameTaken(username)) {
+        if (EkskulData.usernameTaken(username, existing.id)) {
           err.textContent = 'Nama pengguna sudah dipakai.';
           return;
         }
         EkskulStore.update('teachers', existing.id, {
-          nama: nama, sekolah_id: sekolahId,
+          nama: nama, no_hp: noHp, sekolah_id: sekolahId,
           username: EkskulAuth.normalizeUsername(username)
         });
         Utils.toast('Akun guru diperbarui.', 'success');
@@ -1315,38 +1844,64 @@ var EkskulPages = (function () {
       var sekolah = (c.sekolah_ids || []).map(function (id) {
         return EkskulData.namaSekolah(id);
       }).join(', ');
+      var punyaAkun = !!(c.username && c.password_hash);
+      var statusTampil = c.status === 'nonaktif'
+        ? UI.badge('Nonaktif', 'muted')
+        : punyaAkun ? UI.badge('Aktif', 'ok') : UI.badge('Belum punya akun', 'warn');
       return '<td><b>' + Utils.esc(c.nama) + '</b></td>' +
         '<td>' + Utils.esc(c.kontak || '-') + '</td>' +
         '<td>' + Utils.esc(sekolah || '-') + '</td>' +
+        '<td>' + Utils.esc(punyaAkun ? c.username : '-') + '</td>' +
+        '<td class="align-center">' + statusTampil + '</td>' +
         '<td class="align-right">' +
         '<button type="button" class="btn btn-sm btn-secondary" data-edit-pelatih="' + Utils.esc(c.id) + '">Edit</button> ' +
+        (punyaAkun
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-toggle-pelatih="' + Utils.esc(c.id) + '">' +
+          (c.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button> ' +
+          '<button type="button" class="btn btn-sm btn-secondary" data-reset-pelatih="' + Utils.esc(c.id) + '">Reset Kata Sandi</button> '
+          : '') +
         '<button type="button" class="btn btn-sm btn-danger" data-hapus-pelatih="' + Utils.esc(c.id) + '">Hapus</button>' +
         '</td>';
     });
     return '<div class="card mt-2">' +
       '<div class="page-head"><div><h2 class="page-title">Pelatih Ekskul</h2>' +
-      '<p class="page-subtitle">Data pelatih ekstrakurikuler dan sekolah yang dilatih.</p></div>' +
+      '<p class="page-subtitle">Akun pelatih dapat menginput penilaian untuk sekolah yang ditautkan padanya.</p></div>' +
       '<div class="page-actions"><button type="button" class="btn" data-tambah-pelatih>' + UI.icon('plus', 18) + 'Tambah Pelatih</button></div></div>' +
-      UI.table([{ label: 'Nama Pelatih' }, { label: 'Kontak' }, { label: 'Sekolah yang Dilatih' }, { label: 'Aksi', align: 'right' }],
+      UI.table([{ label: 'Nama Pelatih' }, { label: 'Kontak' }, { label: 'Sekolah yang Dilatih' },
+        { label: 'Nama Pengguna' }, { label: 'Status', align: 'center' }, { label: 'Aksi', align: 'right' }],
         rows, { empty: 'Belum ada pelatih ekskul.' }) +
       '</div>';
   }
 
   function bindTabPelatih(root) {
     var tambah = root.querySelector('[data-tambah-pelatih]');
-    if (tambah) tambah.addEventListener('click', function () { modalFormPelatih(null, function () { pagePengguna(root); }); });
+    if (tambah) tambah.addEventListener('click', function () { modalFormPelatih(null, function () { refreshAktif(root); }); });
     root.querySelectorAll('[data-edit-pelatih]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalFormPelatih(EkskulStore.find('coaches', btn.getAttribute('data-edit-pelatih')), function () { pagePengguna(root); });
+        modalFormPelatih(EkskulStore.find('coaches', btn.getAttribute('data-edit-pelatih')), function () { refreshAktif(root); });
+      });
+    });
+    root.querySelectorAll('[data-toggle-pelatih]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var c = EkskulStore.find('coaches', btn.getAttribute('data-toggle-pelatih'));
+        if (!c) return;
+        EkskulStore.update('coaches', c.id, { status: c.status === 'nonaktif' ? 'aktif' : 'nonaktif' });
+        Utils.toast('Status pelatih diperbarui.', 'success');
+        refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-reset-pelatih]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        modalResetPassword('coaches', btn.getAttribute('data-reset-pelatih'), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-hapus-pelatih]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        UI.confirmDialog('Hapus data pelatih ekskul ini?', 'Konfirmasi Hapus').then(function (ok) {
+        UI.confirmDialog('Hapus data pelatih ekskul ini? Riwayat penilaian yang diinputnya tetap tersimpan.', 'Konfirmasi Hapus').then(function (ok) {
           if (!ok) return;
           EkskulStore.remove('coaches', btn.getAttribute('data-hapus-pelatih'));
           Utils.toast('Pelatih dihapus.', 'success');
-          pagePengguna(root);
+          refreshAktif(root);
         });
       });
     });
@@ -1361,6 +1916,7 @@ var EkskulPages = (function () {
       '<div class="field"><label class="label" for="ch-kontak">Kontak (No. HP / Email)</label>' +
       '<input class="input" type="text" id="ch-kontak" value="' + Utils.esc(existing ? (existing.kontak || '') : '') + '"></div>' +
       '<div class="field"><label class="label">Sekolah yang Dilatih</label>' +
+      '<p class="hint-kecil">Pelatih hanya dapat melihat dan menginput data sekolah yang dipilih di sini.</p>' +
       sekolahList.map(function (s) {
         var checked = existing && (existing.sekolah_ids || []).indexOf(s.id) !== -1 ? ' checked' : '';
         return '<label class="picker-item" style="border:1px solid var(--line);border-radius:10px;margin-bottom:6px">' +
@@ -1368,33 +1924,88 @@ var EkskulPages = (function () {
           '<span class="picker-info"><b>' + Utils.esc(s.nama) + '</b></span></label>';
       }).join('') +
       '</div>' +
+      '<div class="field"><label class="label" for="ch-username">Nama Pengguna <span class="req">*</span></label>' +
+      '<input class="input" type="text" id="ch-username" autocomplete="off" value="' + Utils.esc(existing ? (existing.username || '') : '') + '"></div>' +
+      (existing ? '' :
+        '<div class="field"><label class="label" for="ch-password">Kata Sandi <span class="req">*</span></label>' +
+        '<div class="pw-wrap"><input class="input" type="password" id="ch-password" autocomplete="new-password">' +
+        '<button type="button" class="pw-toggle" data-pw-toggle="ch-password">Lihat</button></div>' +
+        '<div class="help">Minimal 6 karakter.</div></div>') +
+      (existing && existing.username ?
+        '<div class="field"><label class="label" for="ch-status">Status Akun</label>' +
+        '<select class="input" id="ch-status">' +
+        '<option value="aktif"' + (existing.status !== 'nonaktif' ? ' selected' : '') + '>Aktif</option>' +
+        '<option value="nonaktif"' + (existing.status === 'nonaktif' ? ' selected' : '') + '>Nonaktif</option>' +
+        '</select></div>' : '') +
       '<div class="field-error" id="ch-error"></div>';
     var host = document.getElementById('modal-host');
     host.innerHTML = UI.modalShell('modal-form-pelatih', existing ? 'Edit Pelatih Ekskul' : 'Tambah Pelatih Ekskul', body,
       '<button type="button" class="btn btn-ghost" data-modal-close="modal-form-pelatih">Batal</button>' +
       '<button type="button" class="btn" id="ch-simpan">Simpan</button>');
     UI.openModal('modal-form-pelatih');
+    bindPwToggle(host);
 
     host.querySelector('#ch-simpan').addEventListener('click', UI.preventDouble(function () {
       var nama = host.querySelector('#ch-nama').value.trim();
       var kontak = host.querySelector('#ch-kontak').value.trim();
+      var username = host.querySelector('#ch-username').value.trim();
       var ids = [];
       host.querySelectorAll('[data-ch-sekolah]:checked').forEach(function (box) {
         ids.push(box.value);
       });
+      var err = host.querySelector('#ch-error');
+      err.textContent = '';
       if (!nama) {
-        host.querySelector('#ch-error').textContent = 'Nama pelatih wajib diisi.';
+        err.textContent = 'Nama pelatih wajib diisi.';
         return;
       }
-      if (existing) {
-        EkskulStore.update('coaches', existing.id, { nama: nama, kontak: kontak, sekolah_ids: ids });
-        Utils.toast('Data pelatih diperbarui.', 'success');
-      } else {
-        EkskulStore.insert('coaches', { nama: nama, kontak: kontak, sekolah_ids: ids });
-        Utils.toast('Pelatih ekskul ditambahkan.', 'success');
+      if (!username) {
+        err.textContent = 'Nama pengguna wajib diisi.';
+        return;
       }
-      UI.closeModal('modal-form-pelatih');
-      if (onDone) onDone();
+      if (EkskulData.usernameTaken(username, existing ? existing.id : '')) {
+        err.textContent = 'Nama pengguna sudah dipakai.';
+        return;
+      }
+      var statusEl = host.querySelector('#ch-status');
+      var status = statusEl ? statusEl.value : (existing ? (existing.status || 'aktif') : 'aktif');
+
+      function simpanDengan(hash, salt) {
+        var payload = {
+          nama: nama,
+          kontak: kontak,
+          sekolah_ids: ids,
+          username: EkskulAuth.normalizeUsername(username),
+          status: status
+        };
+        if (hash) {
+          payload.password_hash = hash;
+          payload.password_salt = salt;
+        }
+        if (existing) {
+          EkskulStore.update('coaches', existing.id, payload);
+          Utils.toast('Data pelatih diperbarui.', 'success');
+        } else {
+          EkskulStore.insert('coaches', payload);
+          Utils.toast('Pelatih ekskul ditambahkan.', 'success');
+        }
+        UI.closeModal('modal-form-pelatih');
+        if (onDone) onDone();
+      }
+
+      if (existing) {
+        simpanDengan(null, null);
+        return;
+      }
+      var password = host.querySelector('#ch-password').value;
+      if (password.length < 6) {
+        err.textContent = 'Kata sandi minimal 6 karakter.';
+        return;
+      }
+      var salt = EkskulAuth.makeSalt();
+      EkskulAuth.hash(password, salt).then(function (hash) {
+        simpanDengan(hash, salt);
+      });
     }));
   }
 
@@ -1438,20 +2049,20 @@ var EkskulPages = (function () {
 
   function bindTabSiswa(root) {
     var tambah = root.querySelector('[data-tambah-siswa]');
-    if (tambah) tambah.addEventListener('click', function () { modalFormSiswa(null, function () { pagePengguna(root); }); });
+    if (tambah) tambah.addEventListener('click', function () { modalFormSiswa(null, function () { refreshAktif(root); }); });
     root.querySelectorAll('[data-edit-siswa]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalFormSiswa(EkskulStore.find('students', btn.getAttribute('data-edit-siswa')), function () { pagePengguna(root); });
+        modalFormSiswa(EkskulStore.find('students', btn.getAttribute('data-edit-siswa')), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-buat-akun-siswa]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalAkunSiswa(EkskulStore.find('students', btn.getAttribute('data-buat-akun-siswa')), function () { pagePengguna(root); });
+        modalAkunSiswa(EkskulStore.find('students', btn.getAttribute('data-buat-akun-siswa')), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-edit-akun-siswa]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalAkunSiswa(EkskulStore.find('students', btn.getAttribute('data-edit-akun-siswa')), function () { pagePengguna(root); });
+        modalAkunSiswa(EkskulStore.find('students', btn.getAttribute('data-edit-akun-siswa')), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-toggle-siswa]').forEach(function (btn) {
@@ -1460,12 +2071,12 @@ var EkskulPages = (function () {
         if (!st) return;
         EkskulStore.update('students', st.id, { status: st.status === 'nonaktif' ? 'aktif' : 'nonaktif' });
         Utils.toast('Status akun siswa diperbarui.', 'success');
-        pagePengguna(root);
+        refreshAktif(root);
       });
     });
     root.querySelectorAll('[data-reset-siswa]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalResetPassword('students', btn.getAttribute('data-reset-siswa'), function () { pagePengguna(root); });
+        modalResetPassword('students', btn.getAttribute('data-reset-siswa'), function () { refreshAktif(root); });
       });
     });
     root.querySelectorAll('[data-hapus-siswa]').forEach(function (btn) {
@@ -1480,7 +2091,7 @@ var EkskulPages = (function () {
           });
           EkskulStore.remove('students', s.id);
           Utils.toast('Siswa dihapus.', 'success');
-          pagePengguna(root);
+          refreshAktif(root);
         });
       });
     });
@@ -1690,6 +2301,7 @@ var EkskulPages = (function () {
 
   function pagePenilaianView(root) {
     var f = state.filterPenilaian;
+    var s0 = session();
     var siswaList = scopedStudents();
     var dipilih;
     if (isSiswa()) {
@@ -1697,61 +2309,146 @@ var EkskulPages = (function () {
       dipilih = siswaList;
     } else {
       dipilih = f.siswa_id ? studentsByIds([f.siswa_id]) : siswaList;
-      // Pastikan siswa yang dipilih benar-benar milik sekolah ini.
-      var sekolahId = session().sekolah_id;
-      dipilih = dipilih.filter(function (s) {
-        return s.sekolah_id === sekolahId;
+      // Pastikan siswa yang dipilih benar-benar milik cakupan sekolah ini.
+      var idsSekolah = s0.role === 'pelatih' ? (s0.sekolah_ids || []) : [s0.sekolah_id];
+      dipilih = dipilih.filter(function (sx) {
+        return idsSekolah.indexOf(sx.sekolah_id) !== -1;
       });
     }
 
     var hasil = EkskulHitung.ringkasanPenilaian(dipilih, f.dari, f.sampai);
+    var tampilPenilaian = bolehTampil('penilaian');
+    var tampilGrade = bolehTampil('grade');
+    var tampilRincian = bolehTampil('rincian');
+    var tampilTren = bolehTampil('tren');
+    var tampilCatatan = bolehTampil('catatan');
 
     var html = UI.pageHeader(isSiswa() ? 'Penilaian Saya' : 'Penilaian Latihan',
-      'Nilai ditampilkan dalam persentase (nilai / 10 × 100).') +
+      'Nilai ditampilkan dalam persentase (nilai / 10 x 100) beserta grade A sampai E.') +
       (isSiswa()
         ? identitasSiswaHtml()
         : '<div class="card">' +
       '<div class="card-title">' + UI.icon('search', 22) + 'Filter</div>' +
-      '<div class="filter-ekskul cols-3">' +
+      '<div class="filter-ekskul cols-4">' +
       '<div class="field"><label class="label" for="pv-siswa">Siswa/Siswi</label>' +
       '<select class="input" id="pv-siswa" data-filter="siswa_id">' + siswaOptions(siswaList, f.siswa_id, '-- Semua siswa --') + '</select></div>' +
+      '<div class="field"><label class="label" for="pv-grade">Grade</label>' +
+      '<select class="input" id="pv-grade" data-filter="grade">' +
+      '<option value="">-- Semua grade --</option>' +
+      ['A', 'B', 'C', 'D', 'E'].map(function (h) {
+        return '<option value="' + h + '"' + (f.grade === h ? ' selected' : '') + '>Grade ' + h + '</option>';
+      }).join('') + '</select></div>' +
       periodeHtml('pv', f.dari, f.sampai) +
       '</div></div>');
 
-    html += '<div class="card mt-2">' +
-      '<div class="nilai-besar">' +
-      '<div class="angka">' + (hasil.keseluruhan === null ? '—' : hasil.keseluruhan + '%') + '</div>' +
-      '<div class="ket">Persentase Keseluruhan (rata-rata Teknik, Fisik, Kedisiplinan)</div>' +
-      '</div>' +
-      '<h3 class="mb-1">Persentase per Kategori</h3>' +
-      hasil.per_kategori.map(function (k) {
-        return EkskulUI.barPercent(k.nama, k.persen);
-      }).join('') +
-      '</div>';
-
-    ['teknik', 'fisik', 'kedisiplinan'].forEach(function (kat) {
-      var items = hasil.per_parameter.filter(function (p) {
-        return p.kategori === kat;
-      });
-      if (!items.length) return;
+    if (tampilPenilaian) {
       html += '<div class="card mt-2">' +
-        '<div class="card-title">' + UI.icon('activity', 22) + EkskulConfig.KATEGORI_PARAM[kat] + '</div>' +
-        items.map(function (p) {
-          return EkskulUI.barPercent(p.nama + (p.aktif ? '' : ' (nonaktif)'), p.persen, { kosong: 'Belum ada nilai.' });
+        '<div class="nilai-besar">' +
+        '<div class="angka">' + (hasil.keseluruhan === null ? '-' : hasil.keseluruhan + '%') + '</div>' +
+        (tampilGrade && hasil.keseluruhan_grade ? '<div class="nilai-grade">' + EkskulUI.gradeBadge(hasil.keseluruhan_grade) + '</div>' : '') +
+        '<div class="ket">Persentase Keseluruhan (rata-rata Teknik, Fisik, Kedisiplinan)</div>' +
+        '</div>' +
+        '<h3 class="mb-1">Persentase per Kategori</h3>' +
+        hasil.per_kategori.map(function (k) {
+          return EkskulUI.barPercent(k.nama, k.persen, { gradeTampil: tampilGrade });
         }).join('') +
+        (hasil.jumlah_penilaian ? '' : '<p class="muted small mb-0">Belum ada penilaian.</p>') +
         '</div>';
-    });
+    } else {
+      html += '<div class="card mt-2">' + UI.emptyState('Bagian penilaian disembunyikan oleh Superadmin.', 'alert') + '</div>';
+    }
 
-    html += '<div class="card mt-2">' +
-      '<div class="card-title">' + UI.icon('chart', 22) + 'Tren per Minggu</div>' +
-      '<div class="chart-box tall"><canvas id="pv-tren"></canvas></div>' +
-      (hasil.tren_mingguan.length ? '' : '<p class="muted small mb-0">Belum ada data untuk ditampilkan.</p>') +
-      '</div>';
+    if (tampilPenilaian && tampilRincian) {
+      ['teknik', 'fisik', 'kedisiplinan'].forEach(function (kat) {
+        var items = hasil.per_parameter.filter(function (p) {
+          return p.kategori === kat;
+        });
+        if (!items.length) return;
+        html += '<div class="card mt-2">' +
+          '<div class="card-title">' + UI.icon('activity', 22) + EkskulConfig.KATEGORI_PARAM[kat] + '</div>' +
+          items.map(function (p) {
+            return EkskulUI.barPercent(p.nama + (p.aktif ? '' : ' (nonaktif)'), p.persen,
+              { kosong: 'Belum ada nilai.', gradeTampil: tampilGrade });
+          }).join('') +
+          '</div>';
+      });
+    }
 
+    if (tampilPenilaian && tampilTren) {
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('chart', 22) + 'Tren per Minggu</div>' +
+        '<div class="chart-box tall"><canvas id="pv-tren"></canvas></div>' +
+        (hasil.tren_mingguan.length ? '' : '<p class="muted small mb-0">Belum ada data untuk ditampilkan.</p>') +
+        '</div>';
+    }
+
+    // Daftar siswa beserta persentase & grade keseluruhan (sekolah/guru),
+    // dapat diurutkan dan difilter berdasarkan grade.
+    if (!isSiswa() && tampilPenilaian) {
+      var daftar = EkskulHitung.ringkasanPerSiswa(dipilih, f.dari, f.sampai);
+      if (f.grade) {
+        daftar = daftar.filter(function (row) {
+          return row.grade && row.grade.huruf === f.grade;
+        });
+      }
+      daftar.sort(function (x, y) {
+        if (f.urut === 'nilai') {
+          var vx = x.keseluruhan === null ? -1 : x.keseluruhan;
+          var vy = y.keseluruhan === null ? -1 : y.keseluruhan;
+          return vy - vx;
+        }
+        return String(x.siswa.nama).localeCompare(String(y.siswa.nama));
+      });
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('users', 22) + 'Daftar Siswa (Persentase & Grade)</div>' +
+        '<div class="flex gap-1 flex-wrap mb-2">' +
+        '<button type="button" class="btn btn-sm ' + (f.urut === 'nilai' ? 'btn-secondary' : '') + '" data-urut-siswa="nama">Urut Nama</button>' +
+        '<button type="button" class="btn btn-sm ' + (f.urut === 'nilai' ? '' : 'btn-secondary') + '" data-urut-siswa="nilai">Urut Nilai Tertinggi</button>' +
+        '</div>' +
+        UI.table([
+          { label: 'Siswa' }, { label: 'Kelas' }, { label: 'Jumlah Nilai', align: 'center' },
+          { label: 'Teknik', align: 'center' }, { label: 'Fisik', align: 'center' },
+          { label: 'Kedisiplinan', align: 'center' }, { label: 'Keseluruhan', align: 'center' },
+          { label: 'Grade', align: 'center' }
+        ], daftar.map(function (row) {
+          if (!row.jumlah_penilaian) {
+            return '<td>' + Utils.esc(row.siswa.nama) + '</td>' +
+              '<td>' + Utils.esc(row.siswa.kelas || '-') + '</td>' +
+              '<td colspan="6" class="align-center muted">Belum ada penilaian</td>';
+          }
+          var kat = {};
+          row.per_kategori.forEach(function (k) {
+            kat[k.id] = k.persen;
+          });
+          return '<td><b>' + Utils.esc(row.siswa.nama) + '</b><div class="small muted">' + Utils.esc(row.siswa.id_siswa || '') + '</div></td>' +
+            '<td>' + Utils.esc(row.siswa.kelas || '-') + '</td>' +
+            '<td class="align-center">' + row.jumlah_penilaian + '</td>' +
+            '<td class="align-center">' + EkskulUI.pctGrade(kat.teknik, { gradeTampil: tampilGrade }) + '</td>' +
+            '<td class="align-center">' + EkskulUI.pctGrade(kat.fisik, { gradeTampil: tampilGrade }) + '</td>' +
+            '<td class="align-center">' + EkskulUI.pctGrade(kat.kedisiplinan, { gradeTampil: tampilGrade }) + '</td>' +
+            '<td class="align-center">' + EkskulUI.pctGrade(row.keseluruhan, { gradeTampil: tampilGrade }) + '</td>' +
+            '<td class="align-center">' + (tampilGrade ? EkskulUI.gradeBadge(row.grade) : '-') + '</td>';
+        }), { empty: 'Belum ada siswa pada lingkup ini.' }) +
+        '</div>';
+    }
+
+    if (tampilPenilaian && tampilCatatan) {
+      var catatan = EkskulHitung.catatanTerbaru(dipilih, f.dari, f.sampai, 5);
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('clipboard', 22) + 'Catatan Pelatih Terbaru</div>' +
+        (catatan.length ? '<div class="list-rows">' + catatan.map(function (c) {
+          return '<div class="list-row"><div class="grow"><b>' + Utils.esc(c.siswa) + '</b>' +
+            '<span>' + Utils.esc(Utils.fmtDate(c.tanggal, true)) + (c.oleh ? ' - ' + Utils.esc(c.oleh) : '') + '</span>' +
+            '<div class="small muted">' + Utils.esc(c.teks) + '</div></div></div>';
+        }).join('') + '</div>' : '<p class="muted mb-0">Belum ada catatan pelatih.</p>') +
+        '</div>';
+    }
+
+    // Riwayat penilaian
     var riwayat = [];
-    dipilih.forEach(function (s) {
-      EkskulData.penilaianSiswa(s.id, f.dari, f.sampai).forEach(function (a) {
-        riwayat.push({ a: a, s: s });
+    dipilih.forEach(function (sx) {
+      EkskulData.penilaianSiswa(sx.id, f.dari, f.sampai).forEach(function (a) {
+        riwayat.push({ a: a, s: sx });
       });
     });
     riwayat.sort(function (x, y) {
@@ -1760,7 +2457,7 @@ var EkskulPages = (function () {
     html += '<div class="card mt-2">' +
       '<div class="card-title">' + UI.icon('clipboard', 22) + 'Riwayat Penilaian</div>' +
       UI.table([
-        { label: 'Tanggal' }, { label: 'Siswa' }, { label: 'Rata-rata' }
+        { label: 'Tanggal' }, { label: 'Siswa' }, { label: 'Rata-rata', align: 'center' }, { label: 'Grade', align: 'center' }
       ], riwayat.map(function (row) {
         var values = row.a.values || {};
         var persens = [];
@@ -1773,9 +2470,11 @@ var EkskulPages = (function () {
           if (isFinite(kv)) persens.push(EkskulHitung.pctNilai(kv));
         }
         var rataPct = EkskulHitung.bulat(EkskulHitung.rata(persens), 1);
+        var g = EkskulHitung.grade(rataPct);
         return '<td>' + Utils.esc(Utils.fmtDate(row.a.tanggal)) + '</td>' +
           '<td>' + Utils.esc(row.s.nama) + '</td>' +
-          '<td class="align-center">' + (rataPct === null ? '—' : EkskulUI.pctBadge(rataPct)) + '</td>';
+          '<td class="align-center">' + (rataPct === null ? '-' : EkskulUI.pctBadge(rataPct)) + '</td>' +
+          '<td class="align-center">' + (tampilGrade ? EkskulUI.gradeBadge(g) : '-') + '</td>';
       }), { empty: 'Belum ada penilaian.' }) +
       '</div>';
 
@@ -1786,16 +2485,30 @@ var EkskulPages = (function () {
       pagePenilaianView(root);
     });
 
-    if (hasil.tren_mingguan.length) {
+    root.querySelectorAll('[data-urut-siswa]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        f.urut = btn.getAttribute('data-urut-siswa');
+        pagePenilaianView(root);
+      });
+    });
+
+    if (tampilTren && hasil.tren_mingguan.length) {
       var canvas = root.querySelector('#pv-tren');
-      EkskulUI.drawLine(canvas,
-        hasil.tren_mingguan.map(function (t) { return t.label; }),
-        [{ label: 'Persentase keseluruhan (%)', data: hasil.tren_mingguan.map(function (t) { return t.persen; }), color: '#0b3d91' }],
-        { min: 0, max: 100, noLegend: true, yTitle: 'Persentase (%)', xTitle: 'Minggu' });
+      if (canvas) {
+        EkskulUI.drawLine(canvas,
+          hasil.tren_mingguan.map(function (t) { return t.label; }),
+          [{ label: 'Persentase keseluruhan (%)', data: hasil.tren_mingguan.map(function (t) { return t.persen; }), color: '#0b3d91' }],
+          { min: 0, max: 100, noLegend: true, yTitle: 'Persentase (%)', xTitle: 'Minggu' });
+      }
     }
   }
 
   function pageAbsensiView(root) {
+    if (!bolehTampil('absensi')) {
+      root.innerHTML = UI.pageHeader('Absensi', 'Data kehadiran.') +
+        '<div class="card">' + UI.emptyState('Bagian absensi disembunyikan oleh Superadmin.', 'alert') + '</div>';
+      return;
+    }
     var f = state.filterAbsensi;
     var siswaList = scopedStudents();
     var dipilih;
@@ -1867,6 +2580,11 @@ var EkskulPages = (function () {
   }
 
   function pagePertandinganView(root) {
+    if (!bolehTampil('pertandingan')) {
+      root.innerHTML = UI.pageHeader('Result Pertandingan', 'Hasil pertandingan.') +
+        '<div class="card">' + UI.emptyState('Bagian result pertandingan disembunyikan oleh Superadmin.', 'alert') + '</div>';
+      return;
+    }
     var f = state.filterPertandingan;
     var siswaList = scopedStudents();
     var sekolahId = session().sekolah_id;
@@ -1978,6 +2696,7 @@ var EkskulPages = (function () {
 
   function pageHome(root) {
     if (isSuperadmin()) return pageHomeSuperadmin(root);
+    if (isPelatih()) return pageHomePelatih(root);
     return pageHomeViewer(root);
   }
 
@@ -2140,6 +2859,12 @@ var EkskulPages = (function () {
     var penilaian = EkskulHitung.ringkasanPenilaian(siswaList, '', '');
     var absensi = EkskulHitung.ringkasanAbsensi(siswaList, '', '');
     var pertandingan = EkskulHitung.ringkasanPertandingan(siswaList, '', '');
+    var tampilPenilaian = bolehTampil('penilaian');
+    var tampilGrade = bolehTampil('grade');
+    var tampilTren = bolehTampil('tren');
+    var tampilCatatan = bolehTampil('catatan');
+    var tampilAbsensi = bolehTampil('absensi');
+    var tampilPertandingan = bolehTampil('pertandingan');
 
     var judul;
     var sub;
@@ -2147,7 +2872,7 @@ var EkskulPages = (function () {
     if (s.role === 'siswa') {
       var me = EkskulStore.find('students', s.siswa_id) || {};
       judul = 'Halo, ' + (me.nama || s.nama || 'Siswa') + '!';
-      sub = (me.id_siswa ? me.id_siswa + ' · ' : '') + (me.kelas ? 'Kelas ' + me.kelas + ' · ' : '') + (s.sekolah_nama || '');
+      sub = (me.id_siswa ? me.id_siswa + ' - ' : '') + (me.kelas ? 'Kelas ' + me.kelas + ' - ' : '') + (s.sekolah_nama || '');
       kartuPertama = '<div class="kpi-card"><div class="kpi-angka">' + penilaian.jumlah_penilaian + '</div><div class="kpi-label">Sesi Latihan Dinilai</div></div>';
     } else {
       judul = s.role === 'guru' ? 'Beranda Guru Sekolah' : 'Beranda Sekolah';
@@ -2158,38 +2883,63 @@ var EkskulPages = (function () {
     var html = UI.pageHeader(judul, sub) +
       '<div class="kpi-grid">' +
       kartuPertama +
-      '<div class="kpi-card"><div class="kpi-angka">' + (penilaian.keseluruhan === null ? '—' : penilaian.keseluruhan + '%') + '</div><div class="kpi-label">Rata-rata Nilai</div></div>' +
-      '<div class="kpi-card"><div class="kpi-angka">' + (absensi.keseluruhan === null ? '—' : absensi.keseluruhan + '%') + '</div><div class="kpi-label">Kehadiran</div></div>' +
-      '<div class="kpi-card accent"><div class="kpi-angka">' + pertandingan.menang + ' / ' + pertandingan.kalah + '</div><div class="kpi-label">Menang / Kalah</div></div>' +
+      '<div class="kpi-card"><div class="kpi-angka">' + (penilaian.keseluruhan === null ? '-' : penilaian.keseluruhan + '%') + '</div><div class="kpi-label">Rata-rata Nilai</div>' +
+      (tampilGrade && penilaian.keseluruhan_grade ? '<div class="kpi-grade">' + EkskulUI.gradeBadge(penilaian.keseluruhan_grade) + '</div>' : '') +
+      '</div>' +
+      (tampilAbsensi
+        ? '<div class="kpi-card"><div class="kpi-angka">' + (absensi.keseluruhan === null ? '-' : absensi.keseluruhan + '%') + '</div><div class="kpi-label">Kehadiran</div></div>'
+        : '') +
+      (tampilPertandingan
+        ? '<div class="kpi-card accent"><div class="kpi-angka">' + pertandingan.menang + ' / ' + pertandingan.kalah + '</div><div class="kpi-label">Menang / Kalah</div></div>'
+        : '') +
       '</div>';
 
-    html += '<div class="card mt-2">' +
-      '<div class="card-title">' + UI.icon('chart', 22) + 'Penilaian per Kategori</div>' +
-      penilaian.per_kategori.map(function (k) {
-        return EkskulUI.barPercent(k.nama, k.persen);
-      }).join('') +
-      '</div>';
+    if (tampilPenilaian) {
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('chart', 22) + 'Penilaian per Kategori</div>' +
+        penilaian.per_kategori.map(function (k) {
+          return EkskulUI.barPercent(k.nama, k.persen, { gradeTampil: tampilGrade });
+        }).join('') +
+        (penilaian.jumlah_penilaian ? '' : '<p class="muted small mb-0">Belum ada penilaian.</p>') +
+        '</div>';
+    }
 
-    html += '<div class="card mt-2">' +
-      '<div class="card-title">' + UI.icon('chart', 22) + 'Tren per Minggu</div>' +
-      '<div class="chart-box tall"><canvas id="hv-tren"></canvas></div>' +
-      (penilaian.tren_mingguan.length ? '' : '<p class="muted small mb-0">Belum ada data untuk tren.</p>') +
-      '</div>';
+    if (tampilPenilaian && tampilTren) {
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('chart', 22) + 'Tren per Minggu</div>' +
+        '<div class="chart-box tall"><canvas id="hv-tren"></canvas></div>' +
+        (penilaian.tren_mingguan.length ? '' : '<p class="muted small mb-0">Belum ada data untuk tren.</p>') +
+        '</div>';
+    }
 
-    html += '<div class="card mt-2">' +
-      '<div class="card-title">' + UI.icon('trophy', 22) + 'Pertandingan Terbaru</div>' +
-      UI.table([
-        { label: 'Tanggal' }, { label: 'Turnamen' }, { label: 'Hasil', align: 'center' }
-      ], pertandingan.daftar.slice(0, 5).map(function (m) {
-        return '<td>' + Utils.esc(Utils.fmtDate(m.tanggal)) + '</td>' +
-          '<td>' + Utils.esc(m.turnamen) + '</td>' +
-          '<td class="align-center">' + UI.statusBadge(m.hasil) + '</td>';
-      }), { empty: 'Belum ada pertandingan.' }) +
-      '</div>';
+    if (tampilPenilaian && tampilCatatan) {
+      var catatan = EkskulHitung.catatanTerbaru(siswaList, '', '', 5);
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('clipboard', 22) + 'Catatan Pelatih Terbaru</div>' +
+        (catatan.length ? '<div class="list-rows">' + catatan.map(function (c) {
+          return '<div class="list-row"><div class="grow"><b>' + Utils.esc(c.siswa) + '</b>' +
+            '<span>' + Utils.esc(Utils.fmtDate(c.tanggal, true)) + '</span>' +
+            '<div class="small muted">' + Utils.esc(c.teks) + '</div></div></div>';
+        }).join('') + '</div>' : '<p class="muted mb-0">Belum ada catatan pelatih.</p>') +
+        '</div>';
+    }
+
+    if (tampilPertandingan) {
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('trophy', 22) + 'Pertandingan Terbaru</div>' +
+        UI.table([
+          { label: 'Tanggal' }, { label: 'Turnamen' }, { label: 'Hasil', align: 'center' }
+        ], pertandingan.daftar.slice(0, 5).map(function (m) {
+          return '<td>' + Utils.esc(Utils.fmtDate(m.tanggal)) + '</td>' +
+            '<td>' + Utils.esc(m.turnamen) + '</td>' +
+            '<td class="align-center">' + UI.statusBadge(m.hasil) + '</td>';
+        }), { empty: 'Belum ada pertandingan.' }) +
+        '</div>';
+    }
 
     root.innerHTML = html;
 
-    if (penilaian.tren_mingguan.length) {
+    if (tampilTren && penilaian.tren_mingguan.length) {
       EkskulUI.drawLine(root.querySelector('#hv-tren'),
         penilaian.tren_mingguan.map(function (t) { return t.label; }),
         [{ label: 'Persentase (%)', data: penilaian.tren_mingguan.map(function (t) { return t.persen; }), color: '#0b3d91' }],
@@ -2197,31 +2947,110 @@ var EkskulPages = (function () {
     }
   }
 
+  /* =====================  BERANDA PELATIH EKSKUL  ===================== */
+
+  function pageHomePelatih(root) {
+    var s = session();
+    var siswaList = scopedStudents();
+    var penilaian = EkskulHitung.ringkasanPenilaian(siswaList, '', '');
+    var siswaIds = {};
+    siswaList.forEach(function (sx) {
+      siswaIds[sx.id] = true;
+    });
+    var semuaNilai = EkskulStore.where('assessments', function (a) {
+      return !!siswaIds[a.siswa_id];
+    }).sort(function (a, b) {
+      return a.tanggal < b.tanggal ? 1 : a.tanggal > b.tanggal ? -1 : 0;
+    });
+    var terakhir = semuaNilai[0] || null;
+
+    var html = UI.pageHeader('Beranda Pelatih Ekskul',
+      'Ringkasan siswa binaan di ' + (s.sekolah_nama || 'sekolah yang dilatih') + '.') +
+      '<div class="kpi-grid">' +
+      '<div class="kpi-card"><div class="kpi-angka">' + siswaList.length + '</div><div class="kpi-label">Siswa Binaan</div></div>' +
+      '<div class="kpi-card"><div class="kpi-angka">' + penilaian.jumlah_penilaian + '</div><div class="kpi-label">Sesi Dinilai</div></div>' +
+      '<div class="kpi-card"><div class="kpi-angka">' + (terakhir ? Utils.esc(Utils.fmtDate(terakhir.tanggal)) : '-') + '</div><div class="kpi-label">Penilaian Terakhir</div></div>' +
+      '<div class="kpi-card accent"><div class="kpi-angka">' + (penilaian.keseluruhan === null ? '-' : penilaian.keseluruhan + '%') + '</div>' +
+      '<div class="kpi-label">Rata-rata Keseluruhan</div>' +
+      (penilaian.keseluruhan_grade ? '<div class="kpi-grade">' + EkskulUI.gradeBadge(penilaian.keseluruhan_grade) + '</div>' : '') +
+      '</div>' +
+      '</div>';
+
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('chart', 22) + 'Rata-rata Nilai per Kategori</div>' +
+      penilaian.per_kategori.map(function (k) {
+        return EkskulUI.barPercent(k.nama + ' - ' + (k.grade ? k.grade.huruf + ' (' + k.grade.label + ')' : '-'), k.persen);
+      }).join('') +
+      (penilaian.jumlah_penilaian ? '' : '<p class="muted small mb-0">Belum ada penilaian.</p>') +
+      '</div>';
+
+    var daftar = EkskulHitung.ringkasanPerSiswa(siswaList, '', '').sort(function (x, y) {
+      var vx = x.keseluruhan === null ? -1 : x.keseluruhan;
+      var vy = y.keseluruhan === null ? -1 : y.keseluruhan;
+      return vy - vx;
+    });
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('users', 22) + 'Siswa Binaan (Persentase & Grade)</div>' +
+      UI.table([
+        { label: 'Siswa' }, { label: 'Sekolah' }, { label: 'Jumlah Nilai', align: 'center' },
+        { label: 'Keseluruhan', align: 'center' }, { label: 'Grade', align: 'center' }
+      ], daftar.map(function (row) {
+        return '<td><b>' + Utils.esc(row.siswa.nama) + '</b><div class="small muted">' + Utils.esc(row.siswa.id_siswa || '') + '</div></td>' +
+          '<td>' + Utils.esc(EkskulData.namaSekolah(row.siswa.sekolah_id)) + '</td>' +
+          '<td class="align-center">' + row.jumlah_penilaian + '</td>' +
+          '<td class="align-center">' + EkskulUI.pctGrade(row.keseluruhan) + '</td>' +
+          '<td class="align-center">' + (row.grade ? EkskulUI.gradeBadge(row.grade) : '<span class="muted small">Belum ada penilaian</span>') + '</td>';
+      }), { empty: 'Belum ada siswa binaan.' }) +
+      '</div>';
+
+    root.innerHTML = html;
+  }
+
   /* =====================  PROFIL SISWA  =================================== */
 
   function pageProfil(root) {
     var s = session();
-    if (!isSiswa()) {
-      root.innerHTML = UI.pageHeader('Profil', 'Halaman ini khusus untuk siswa/siswi.') +
+    if (!isSiswa() && !isPelatih()) {
+      root.innerHTML = UI.pageHeader('Profil', 'Halaman ini khusus untuk siswa/siswi dan pelatih.') +
         '<div class="card">' + UI.emptyState('Anda tidak memiliki akses ke halaman ini.', 'alert') + '</div>';
       return;
     }
-    var me = EkskulStore.find('students', s.siswa_id) || {};
-    var punyaAkun = !!(me.username && me.password_hash);
 
-    var html = UI.pageHeader('Profil Saya', 'Biodata dan pengaturan akun Anda.') +
-      '<div class="card">' +
-      '<div class="card-title">' + UI.icon('user', 22) + 'Biodata</div>' +
-      '<div class="profil-grid">' +
-      '<div class="profil-baris"><span class="muted">ID Siswa</span><b>' + Utils.esc(me.id_siswa || '-') + '</b></div>' +
-      '<div class="profil-baris"><span class="muted">Nama</span><b>' + Utils.esc(me.nama || '-') + '</b></div>' +
-      '<div class="profil-baris"><span class="muted">Kelas</span><b>' + Utils.esc(me.kelas || '-') + '</b></div>' +
-      '<div class="profil-baris"><span class="muted">Asal Sekolah</span><b>' + Utils.esc(s.sekolah_nama || EkskulData.namaSekolah(me.sekolah_id)) + '</b></div>' +
-      '<div class="profil-baris"><span class="muted">Jenis Kelamin</span><b>' + Utils.esc(me.jk || '-') + '</b></div>' +
-      '<div class="profil-baris"><span class="muted">Usia</span><b>' + Utils.esc(me.usia != null ? me.usia + ' tahun' : '-') + '</b></div>' +
-      '<div class="profil-baris"><span class="muted">Nama Pengguna</span><b>' + Utils.esc(punyaAkun ? me.username : me.id_siswa || '-') + '</b></div>' +
-      '</div>' +
-      '</div>';
+    var punyaAkun = true;
+    var htmlBiodata;
+    if (isSiswa()) {
+      var me = EkskulStore.find('students', s.siswa_id) || {};
+      punyaAkun = !!(me.username && me.password_hash);
+      htmlBiodata = '<div class="card">' +
+        '<div class="card-title">' + UI.icon('user', 22) + 'Biodata</div>' +
+        '<div class="profil-grid">' +
+        '<div class="profil-baris"><span class="muted">ID Siswa</span><b>' + Utils.esc(me.id_siswa || '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Nama</span><b>' + Utils.esc(me.nama || '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Kelas</span><b>' + Utils.esc(me.kelas || '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Asal Sekolah</span><b>' + Utils.esc(s.sekolah_nama || EkskulData.namaSekolah(me.sekolah_id)) + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Jenis Kelamin</span><b>' + Utils.esc(me.jk || '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Usia</span><b>' + Utils.esc(me.usia != null ? me.usia + ' tahun' : '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Nama Pengguna</span><b>' + Utils.esc(punyaAkun ? me.username : me.id_siswa || '-') + '</b></div>' +
+        '</div>' +
+        '</div>';
+    } else {
+      var pl = EkskulData.pelatihById(s.userId) || {};
+      punyaAkun = !!(pl.username && pl.password_hash);
+      var sekolahDilatih = (pl.sekolah_ids || []).map(function (id) {
+        return EkskulData.namaSekolah(id);
+      }).join(', ');
+      htmlBiodata = '<div class="card">' +
+        '<div class="card-title">' + UI.icon('user', 22) + 'Biodata</div>' +
+        '<div class="profil-grid">' +
+        '<div class="profil-baris"><span class="muted">Nama</span><b>' + Utils.esc(pl.nama || s.nama || '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Kontak</span><b>' + Utils.esc(pl.kontak || '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Sekolah yang Dilatih</span><b>' + Utils.esc(sekolahDilatih || '-') + '</b></div>' +
+        '<div class="profil-baris"><span class="muted">Nama Pengguna</span><b>' + Utils.esc(pl.username || '-') + '</b></div>' +
+        '</div>' +
+        '</div>';
+    }
+
+    var html = UI.pageHeader('Profil Saya', 'Biodata dan pengaturan akun Anda.') + htmlBiodata;
 
     html += '<div class="card mt-2">' +
       '<div class="card-title">' + UI.icon('settings', 22) + 'Ganti Kata Sandi</div>' +
@@ -2239,7 +3068,7 @@ var EkskulPages = (function () {
         '<div class="field-error" id="pf-error"></div>' +
         '<button class="btn" type="submit">Simpan Kata Sandi Baru</button>' +
         '</form>'
-        : '<p class="muted mb-0">Akun Anda belum memiliki kata sandi. Hubungi Superadmin sekolah untuk membuat kata sandi.</p>') +
+        : '<p class="muted mb-0">Akun Anda belum memiliki kata sandi. Hubungi Superadmin untuk membuat kata sandi.</p>') +
       '</div>';
 
     html += '<div class="card mt-2">' +
@@ -2274,10 +3103,184 @@ var EkskulPages = (function () {
     });
   }
 
+  /* =====================  PENGATURAN (SUPERADMIN)  ===================== */
+  // Dua bagian: (a) Pengaturan Role (tab Sekolah/Guru/Siswa/Pelatih +
+  //     hak akses tampilan), (b) Pengaturan Grade A-E.
+
+  function hakAksesHtml(role) {
+    var labelMap = { sekolah: 'Sekolah', guru: 'Guru Sekolah', siswa: 'Siswa/Siswi', pelatih: 'Pelatih Ekskul' };
+    var label = labelMap[role] || role;
+    var cfg = EkskulSettings.hakAksesRole(role);
+    return '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('settings', 22) + 'Hak Akses Tampilan (' + Utils.esc(label) + ')</div>' +
+      '<p class="hint-kecil">Tampilkan atau sembunyikan bagian tampilan untuk role ini. Berlaku di antarmuka dan di tingkat logika. Role ini tetap hanya dapat melihat (tidak dapat mengedit).</p>' +
+      EkskulConfig.HAK_AKSES_KEYS.map(function (k) {
+        return '<label class="switch-row">' +
+          '<input type="checkbox" data-hak-akses="' + Utils.esc(k) + '" data-hak-role="' + Utils.esc(role) + '"' +
+          (cfg[k] ? ' checked' : '') + '>' +
+          '<span>' + Utils.esc(EkskulConfig.HAK_AKSES_LABEL[k]) + '</span></label>';
+      }).join('') +
+      '</div>';
+  }
+
+  function gradeDraftHtml(list) {
+    return '<div class="grade-preview">' + list.map(function (g, i) {
+      var atas = i === 0 ? 100 : Number(list[i - 1].min);
+      var bawah = Number(g.min);
+      return '<div class="grade-baris">' + EkskulUI.gradeBadge({ huruf: g.huruf, label: g.label, warna: String(g.huruf).toLowerCase() }) +
+        '<span class="muted small">' + bawah + '% - ' + (i === 0 ? '100' : (atas - 0.1)) + '%</span>' +
+        '<div class="bar-track" style="flex:1;min-width:80px"><div class="bar-fill tone-grade-' + String(g.huruf).toLowerCase() + '" style="width:' + Math.max(6, (bawah + atas) / 2) + '%"></div></div>' +
+        '</div>';
+    }).join('') + '</div>';
+  }
+
+  function pagePengaturan(root) {
+    if (!isSuperadmin()) {
+      root.innerHTML = UI.pageHeader('Pengaturan', 'Menu ini hanya untuk Superadmin.') +
+        '<div class="card">' + UI.emptyState('Anda tidak memiliki akses ke menu ini.', 'alert') + '</div>';
+      return;
+    }
+    renderUlang = function () {
+      pagePengaturan(root);
+    };
+
+    var tab = state.pengaturanTab;
+    var html = UI.pageHeader('Pengaturan', 'Kelola role & hak akses tampilan, serta batas grade.') +
+      UI.tabs([
+        { id: 'role', label: 'Pengaturan Role' },
+        { id: 'grade', label: 'Pengaturan Grade' }
+      ], tab);
+
+    if (tab === 'role') {
+      var rt = state.pengaturanRoleTab;
+      html += '<div class="tabs mt-2" role="tablist">' +
+        [['sekolah', 'Sekolah'], ['guru', 'Guru'], ['siswa', 'Siswa'], ['pelatih', 'Pelatih']].map(function (p) {
+          return '<button type="button" class="tab' + (rt === p[0] ? ' active' : '') + '" data-role-tab="' + p[0] + '" role="tab">' + p[1] + '</button>';
+        }).join('') + '</div>';
+      if (rt === 'sekolah') {
+        html += hakAksesHtml('sekolah') + tabSekolah();
+      } else if (rt === 'guru') {
+        html += hakAksesHtml('guru') + tabGuru();
+      } else if (rt === 'pelatih') {
+        html += tabPelatih();
+      } else {
+        html += hakAksesHtml('siswa') + tabSiswa();
+      }
+    } else {
+      var draft = state.gradeDraft || EkskulSettings.gradeList().map(function (g) {
+        return { huruf: g.huruf, label: g.label, min: g.min };
+      });
+      state.gradeDraft = draft;
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('target', 22) + 'Pengaturan Grade</div>' +
+        '<p class="hint-kecil">Grade ditentukan oleh batas minimum persentase. Batas harus berurutan menurun dan tidak tumpang tindih. Perubahan langsung memengaruhi tampilan grade di semua role.</p>' +
+        '<div class="table-wrap"><table class="table"><thead><tr>' +
+        '<th>Grade</th><th>Keterangan</th><th>Persentase Minimum (%)</th>' +
+        '</tr></thead><tbody>' +
+        draft.map(function (g, i) {
+          return '<tr>' +
+            '<td>' + EkskulUI.gradeBadge({ huruf: g.huruf, label: g.label, warna: String(g.huruf).toLowerCase() }, { compact: true }) + '</td>' +
+            '<td><input class="input" data-grade-label="' + i + '" value="' + Utils.esc(g.label) + '"></td>' +
+            '<td><input class="input" type="number" min="0" max="100" step="0.5" data-grade-min="' + i + '" value="' + Utils.esc(g.min) + '"></td>' +
+            '</tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div class="field-error" id="grade-error"></div>' +
+        '<div class="flex gap-1 flex-wrap mt-2">' +
+        '<button type="button" class="btn" id="grade-simpan">Simpan Pengaturan Grade</button>' +
+        '<button type="button" class="btn btn-secondary" id="grade-reset">Kembalikan ke Default</button>' +
+        '</div>' +
+        '<h3 class="mt-3 mb-1">Pratinjau</h3>' +
+        '<div id="grade-preview">' + gradeDraftHtml(draft) + '</div>' +
+        '</div>';
+    }
+
+    root.innerHTML = html;
+
+    root.querySelectorAll('[data-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.pengaturanTab = btn.getAttribute('data-tab');
+        state.gradeDraft = null;
+        pagePengaturan(root);
+      });
+    });
+    root.querySelectorAll('[data-role-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.pengaturanRoleTab = btn.getAttribute('data-role-tab');
+        pagePengaturan(root);
+      });
+    });
+
+    if (tab === 'role') {
+      var rt2 = state.pengaturanRoleTab;
+      if (rt2 === 'sekolah') bindTabSekolah(root);
+      else if (rt2 === 'guru') bindTabGuru(root);
+      else if (rt2 === 'pelatih') bindTabPelatih(root);
+      else bindTabSiswa(root);
+      root.querySelectorAll('[data-hak-akses]').forEach(function (box) {
+        box.addEventListener('change', function () {
+          EkskulSettings.simpanHakAkses(box.getAttribute('data-hak-role'), box.getAttribute('data-hak-akses'), box.checked);
+          Utils.toast('Hak akses tampilan diperbarui.', 'success');
+        });
+      });
+    } else {
+      function bacaDraft() {
+        var d = state.gradeDraft || [];
+        root.querySelectorAll('[data-grade-label]').forEach(function (inp) {
+          var i = Number(inp.getAttribute('data-grade-label'));
+          if (d[i]) d[i].label = inp.value;
+        });
+        root.querySelectorAll('[data-grade-min]').forEach(function (inp) {
+          var i = Number(inp.getAttribute('data-grade-min'));
+          if (d[i]) d[i].min = inp.value;
+        });
+        return d;
+      }
+      function segarkanPreview() {
+        var d = bacaDraft();
+        var pv = root.querySelector('#grade-preview');
+        if (pv) pv.innerHTML = gradeDraftHtml(d);
+      }
+      root.querySelectorAll('[data-grade-label], [data-grade-min]').forEach(function (inp) {
+        inp.addEventListener('input', segarkanPreview);
+      });
+      var simpanGrade = root.querySelector('#grade-simpan');
+      if (simpanGrade) {
+        simpanGrade.addEventListener('click', UI.preventDouble(function () {
+          var d = bacaDraft();
+          var err = root.querySelector('#grade-error');
+          if (err) err.textContent = '';
+          EkskulSettings.simpanGrade(d).then(function () {
+            Utils.toast('Pengaturan grade tersimpan. Tampilan grade di semua role ikut berubah.', 'success');
+            state.gradeDraft = null;
+            pagePengaturan(root);
+          }, function (ex) {
+            if (err) err.textContent = ex && ex.message ? ex.message : 'Gagal menyimpan.';
+            Utils.toast(ex && ex.message ? ex.message : 'Gagal menyimpan.', 'danger');
+          });
+        }));
+      }
+      var resetGrade = root.querySelector('#grade-reset');
+      if (resetGrade) {
+        resetGrade.addEventListener('click', UI.preventDouble(function () {
+          UI.confirmDialog('Kembalikan batas grade ke pengaturan default (A 85, B 70, C 55, D 40, E 0)?', 'Konfirmasi Reset').then(function (ok) {
+            if (!ok) return;
+            EkskulSettings.resetGrade().then(function () {
+              Utils.toast('Batas grade dikembalikan ke default.', 'success');
+              state.gradeDraft = null;
+              pagePengaturan(root);
+            });
+          });
+        }));
+      }
+    }
+  }
+
   return {
     home: pageHome,
     pengguna: pagePengguna,
+    pengaturan: pagePengaturan,
     penilaian: pagePenilaian,
+    riwayatPenilaian: pageRiwayatPenilaian,
     absensi: pageAbsensi,
     pertandingan: pagePertandingan,
     profil: pageProfil,

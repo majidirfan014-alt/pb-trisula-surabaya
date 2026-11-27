@@ -688,3 +688,198 @@
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
+
+/* ============ Grade A-E & persentase ============ */
+
+.grade-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+  background: var(--bg, #f1f5f9);
+  color: var(--ink);
+}
+
+.grade-badge small {
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.grade-a { background: #dcfce7; color: #15803d; }
+.grade-b { background: #dbeafe; color: #1e40af; }
+.grade-c { background: #fef3c7; color: #92400e; }
+.grade-d { background: #ffedd5; color: #c2410c; }
+.grade-e { background: #fee2e2; color: #b91c1c; }
+.grade-kosong { background: var(--bg, #f1f5f9); color: var(--muted); }
+
+.bar-fill.tone-grade-a { background: #16a34a; }
+.bar-fill.tone-grade-b { background: #2563eb; }
+.bar-fill.tone-grade-c { background: #d97706; }
+.bar-fill.tone-grade-d { background: #ea580c; }
+.bar-fill.tone-grade-e { background: #dc2626; }
+
+.nilai-besar .nilai-grade {
+  margin: 6px 0 2px;
+}
+
+.nilai-besar .nilai-grade .grade-badge {
+  font-size: 1.05rem;
+  padding: 4px 16px;
+}
+
+.kpi-card .kpi-grade {
+  margin-top: 6px;
+  text-align: center;
+}
+
+/* ============ Pemilih angka 1-10 sekali sentuh ============ */
+
+.skala10 {
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--radius-sm, 12px);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--card, #fff);
+}
+
+.skala10-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.skala10-lewat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.skala10-btns {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .skala10-btns {
+    grid-template-columns: repeat(10, 1fr);
+  }
+}
+
+.skala10-btn {
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line, #e2e8f0);
+  background: #fff;
+  font-weight: 800;
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.skala10-btn:hover:not(:disabled) {
+  border-color: var(--primary, #0b3d91);
+}
+
+.skala10-btn.aktif {
+  background: var(--primary, #0b3d91);
+  border-color: var(--primary, #0b3d91);
+  color: #fff;
+}
+
+.skala10-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.skala10-info {
+  margin-top: 8px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.skala10-mati {
+  background: var(--bg, #f1f5f9);
+}
+
+/* ============ Panel nilai per siswa ============ */
+
+.panel-siswa {
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--radius-sm, 12px);
+  padding: 14px;
+  margin-bottom: 14px;
+  background: var(--card, #fff);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.panel-siswa-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+}
+
+.panel-siswa-head .grow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.panel-siswa-head span {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* ============ Pengaturan: hak akses & preview grade ============ */
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch-row input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary, #0b3d91);
+}
+
+.switch-row span {
+  font-weight: 600;
+}
+
+.grade-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.grade-baris {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.grade-baris .muted {
+  min-width: 90px;
+}

@@ -8,7 +8,7 @@
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <title>Ekstrakurikuler — PB TRISULA SURABAYA</title>
   <link rel="stylesheet" href="css/style.css?v=8">
-  <link rel="stylesheet" href="css/ekskul.css?v=3">
+  <link rel="stylesheet" href="css/ekskul.css?v=5">
 </head>
 <body>
   <div class="auth-wrap">
@@ -66,8 +66,8 @@
   </div>
 
   <script src="js/utils.js?v=8"></script>
-  <script src="js/ekskul-store.js?v=3"></script>
-  <script src="js/ekskul-seed.js?v=3"></script>
+  <script src="js/ekskul-store.js?v=5"></script>
+  <script src="js/ekskul-seed.js?v=5"></script>
   <script>
     (function () {
       function bindBack() {
@@ -82,24 +82,33 @@
         var info = document.getElementById('seed-info');
         var btn = document.getElementById('btn-seed');
         if (!info || !btn) return;
-        var html = '<div class="pesan-panel ' + (hasil.sudah ? 'err' : 'ok') + '">' +
+        var r = hasil.ringkasan || {};
+        var html = '<div class="pesan-panel ok">' +
           '<b>' + (hasil.sudah ? 'Data contoh sudah ada sebelumnya.' : 'Data contoh berhasil dimuat!') + '</b>' +
-          (hasil.sudah
-            ? 'Akun di bawah sudah bisa dipakai masuk.'
-            : 'Gunakan akun berikut untuk mencoba masuk sebagai sekolah atau siswa/siswi.') +
+          'Akun dummy siap dipakai di halaman Masuk. Daftar akun dan kata sandi dummy hanya ' +
+          'dicantumkan pada laporan, tidak ditampilkan di antarmuka.' +
           '</div>' +
-          '<div class="table-wrap mt-1"><table class="table"><thead><tr>' +
-          '<th>Peran</th><th>Nama</th><th>Nama Pengguna</th><th>Kata Sandi</th>' +
-          '</tr></thead><tbody>' +
-          hasil.akun.map(function (a) {
-            return '<tr><td>' + Utils.esc(a.peran) + '</td><td>' + Utils.esc(a.nama) +
-              '</td><td><code>' + Utils.esc(a.username) + '</code></td><td><code>' + Utils.esc(a.password) + '</code></td></tr>';
+          '<div class="chip-row mt-2">' +
+          ['sekolah', 'guru', 'pelatih', 'siswa', 'penilaian', 'absensi', 'pertandingan'].map(function (k) {
+            return '<span class="terpilih-chip">' + (r[k] || 0) + ' ' + k + '</span>';
           }).join('') +
-          '</tbody></table></div>' +
-          '<p class="hint-kecil mt-1 mb-0">Buka <a href="ekskul-login.html">halaman Masuk</a> untuk mencoba akun di atas.</p>';
+          '</div>' +
+          '<button type="button" class="btn btn-sm btn-danger btn-block mt-2" id="btn-hapus-dummy">Hapus Data Dummy</button>' +
+          '<p class="hint-kecil mt-1 mb-0">"Hapus Data Dummy" hanya menghapus data berpenanda contoh — data asli Anda tetap utuh.</p>';
         info.hidden = false;
         info.innerHTML = html;
         btn.textContent = hasil.sudah ? 'Data Contoh Sudah Dimuat' : 'Data Contoh Dimuat';
+        var hapus = document.getElementById('btn-hapus-dummy');
+        if (hapus) {
+          hapus.addEventListener('click', function () {
+            if (!window.confirm('Hapus seluruh data contoh (demo)? Data asli Anda tidak akan ikut terhapus.')) return;
+            var n = EkskulSeed.hapusDataDummy();
+            info.innerHTML = '<div class="pesan-panel ok"><b>Data contoh dihapus (' + n + ' data).</b>' +
+              'Muat ulang halaman ini bila ingin memuat data contoh yang baru.</div>';
+            btn.textContent = 'Muat Data Contoh (Demo)';
+            btn.disabled = false;
+          });
+        }
         if (gulir) info.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
 

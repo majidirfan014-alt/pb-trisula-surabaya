@@ -200,8 +200,11 @@ var EkskulUI = (function () {
     opts = opts || {};
     var v = persen === null || persen === undefined || !isFinite(persen) ? null : Math.max(0, Math.min(100, Number(persen)));
     var tone = opts.tone ? ' tone-' + opts.tone : '';
+    var g = opts.grade || (v === null ? null : (typeof EkskulHitung !== 'undefined' && EkskulHitung ? EkskulHitung.grade(v) : null));
+    if (!opts.tone && g && g.warna) tone = ' tone-grade-' + g.warna;
     return '<div class="bar-row">' +
       '<div class="bar-meta"><b>' + Utils.esc(label) + '</b>' +
+      (g && opts.gradeTampil !== false ? ' ' + gradeBadge(g, { compact: true }) : '') +
       '<span class="bar-angka">' + (v === null ? '—' : Utils.esc(v) + '%') + '</span></div>' +
       '<div class="bar-track"><div class="bar-fill' + tone + '" style="width:' + (v === null ? 0 : v) + '%"></div></div>' +
       (v === null ? '<div class="bar-kosong">' + Utils.esc(opts.kosong || 'Belum ada data.') + '</div>' : '') +
@@ -211,6 +214,106 @@ var EkskulUI = (function () {
   function pctBadge(persen) {
     if (persen === null || persen === undefined || !isFinite(persen)) return '<span class="pct-badge">—</span>';
     return '<span class="pct-badge">' + Utils.esc(persen) + '%</span>';
+  }
+
+  // Lencana grade A-E berwarna (A hijau, B biru, C kuning, D oranye, E merah).
+  function gradeBadge(g, opts) {
+    opts = opts || {};
+    if (!g) return '<span class="grade-badge grade-kosong">-</span>';
+    var isi = Utils.esc(g.huruf) + (opts.compact ? '' : ' <small>' + Utils.esc(g.label || '') + '</small>');
+    return '<span class="grade-badge grade-' + Utils.esc(g.warna || String(g.huruf).toLowerCase()) + '"' +
+      (g.label ? ' title="' + Utils.esc(g.label) + '"' : '') + '>' + isi + '</span>';
+  }
+
+  // Gabungan persentase + grade (dipakai di tabel & kartu ringkas).
+  function pctGrade(persen, opts) {
+    opts = opts || {};
+    var g = (typeof EkskulHitung !== 'undefined' && EkskulHitung) ? EkskulHitung.grade(persen) : null;
+    return pctBadge(persen) + (opts.gradeTampil === false || !g ? '' : ' ' + gradeBadge(g, { compact: true }));
+  }
+
+  /* --- Pemilih angka 1-10 sekali sentuh (tombol bulat) --------------------- */
+  // opts: { value: 1..10 (0/kosong = belum dipilih), tidakDinilai: bool }
+  function skala10(name, label, opts) {
+    opts = opts || {};
+    var v = Number(opts.value);
+    if (!isFinite(v) || v < 1 || v > 10) v = 0;
+    var mati = !!opts.tidakDinilai;
+    var tombol = '';
+    for (var i = 1; i <= 10; i++) {
+      tombol += '<button type="button" class="skala10-btn' + (v === i ? ' aktif' : '') + '" data-skala10="' + i + '"' +
+        (mati ? ' disabled' : '') + ' aria-pressed="' + (v === i ? 'true' : 'false') + '">' + i + '</button>';
+    }
+    return '<div class="skala10' + (mati ? ' skala10-mati' : '') + '" data-skala10-row="' + Utils.esc(name) + '">' +
+      '<div class="skala10-head"><b>' + Utils.esc(label) + '</b>' +
+      '<label class="skala10-lewat"><input type="checkbox" data-skala10-lewat' + (mati ? ' checked' : '') + '> Tidak dinilai</label></div>' +
+      '<div class="skala10-btns" role="group" aria-label="' + Utils.esc(label) + '">' + tombol + '</div>' +
+      '<div class="skala10-info" data-skala10-info>' +
+      (mati ? 'Tidak dinilai' : (v ? 'Dipilih: ' + v : 'Belum dipilih')) + '</div>' +
+      '<input type="hidden" data-skala10-value value="' + (mati ? '' : (v || '')) + '">' +
+      '</div>';
+  }
+
+  function bindSkala10(root) {
+    var host = root || document;
+    if (host.getAttribute && host.getAttribute('data-skala10-bound')) return;
+    if (host.setAttribute) host.setAttribute('data-skala10-bound', '1');
+
+    function setMati(row, mati) {
+      row.classList.toggle('skala10-mati', mati);
+      row.querySelectorAll('.skala10-btn').forEach(function (b) {
+        b.disabled = mati;
+      });
+      var input = row.querySelector('[data-skala10-value]');
+      var info = row.querySelector('[data-skala10-info]');
+      if (mati) {
+        if (input) input.value = '';
+        row.querySelectorAll('.skala10-btn').forEach(function (b) {
+          b.classList.remove('aktif');
+          b.setAttribute('aria-pressed', 'false');
+        });
+        if (info) info.textContent = 'Tidak dinilai';
+      } else if (info && info.textContent === 'Tidak dinilai') {
+        info.textContent = 'Belum dipilih';
+      }
+    }
+
+    host.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('[data-skala10]') : null;
+      if (!btn || btn.disabled) return;
+      var row = btn.closest('[data-skala10-row]');
+      if (!row) return;
+      var val = btn.getAttribute('data-skala10');
+      var input = row.querySelector('[data-skala10-value]');
+      var info = row.querySelector('[data-skala10-info]');
+      var lewat = row.querySelector('[data-skala10-lewat]');
+      if (lewat && lewat.checked) {
+        lewat.checked = false;
+        setMati(row, false);
+      }
+      var sama = btn.classList.contains('aktif');
+      row.querySelectorAll('.skala10-btn').forEach(function (b) {
+        b.classList.remove('aktif');
+        b.setAttribute('aria-pressed', 'false');
+      });
+      if (!sama) {
+        btn.classList.add('aktif');
+        btn.setAttribute('aria-pressed', 'true');
+        if (input) input.value = val;
+        if (info) info.textContent = 'Dipilih: ' + val;
+      } else {
+        if (input) input.value = '';
+        if (info) info.textContent = 'Belum dipilih';
+      }
+    });
+
+    host.addEventListener('change', function (e) {
+      var box = e.target.closest ? e.target.closest('[data-skala10-lewat]') : null;
+      if (!box) return;
+      var row = box.closest('[data-skala10-row]');
+      if (!row) return;
+      setMati(row, box.checked);
+    });
   }
 
   /* --- Slider nilai 1-10 -------------------------------------------------- */
@@ -464,6 +567,10 @@ var EkskulUI = (function () {
     destroyChart: destroyChart,
     barPercent: barPercent,
     pctBadge: pctBadge,
+    gradeBadge: gradeBadge,
+    pctGrade: pctGrade,
+    skala10: skala10,
+    bindSkala10: bindSkala10,
     sliderRow: sliderRow,
     bindSliders: bindSliders,
     pickerHtml: pickerHtml,

@@ -17,9 +17,16 @@ var EkskulApp = (function () {
     superadmin: [
       { id: 'beranda', label: 'Dashboard', short: 'Beranda', icon: 'home', bottom: true },
       { id: 'pengguna', label: 'Pengguna', short: 'Pengguna', icon: 'users' },
+      { id: 'pengaturan', label: 'Pengaturan', short: 'Pengaturan', icon: 'settings' },
       { id: 'penilaian', label: 'Input Penilaian Latihan', short: 'Nilai', icon: 'clipboard', bottom: true },
       { id: 'absensi', label: 'Input Absensi', short: 'Absensi', icon: 'calendar', bottom: true },
       { id: 'pertandingan', label: 'Result Pertandingan', short: 'Lomba', icon: 'trophy', bottom: true }
+    ],
+    pelatih: [
+      { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
+      { id: 'penilaian', label: 'Input Penilaian', short: 'Nilai', icon: 'clipboard', bottom: true },
+      { id: 'riwayat-penilaian', label: 'Riwayat Penilaian', short: 'Riwayat', icon: 'calendar', bottom: true },
+      { id: 'profil', label: 'Profil', short: 'Profil', icon: 'user', bottom: true }
     ],
     sekolah: [
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
@@ -44,6 +51,7 @@ var EkskulApp = (function () {
 
   var ROLE_LABEL = {
     superadmin: 'Superadmin',
+    pelatih: 'Pelatih Ekskul',
     sekolah: 'Sekolah',
     guru: 'Guru Sekolah',
     siswa: 'Siswa/Siswi'
@@ -335,10 +343,24 @@ var EkskulApp = (function () {
         EkskulPages.pengguna(root);
       }
     });
+    register('pengaturan', {
+      title: 'Pengaturan',
+      render: function (root) {
+        EkskulPages.pengaturan(root);
+      }
+    });
     register('penilaian', {
-      title: session.role === 'superadmin' ? 'Input Penilaian Latihan' : (session.role === 'siswa' ? 'Penilaian Saya' : 'Penilaian'),
+      title: session.role === 'superadmin' ? 'Input Penilaian Latihan' :
+        (session.role === 'pelatih' ? 'Input Penilaian' :
+          (session.role === 'siswa' ? 'Penilaian Saya' : 'Penilaian')),
       render: function (root) {
         EkskulPages.penilaian(root);
+      }
+    });
+    register('riwayat-penilaian', {
+      title: 'Riwayat Penilaian',
+      render: function (root) {
+        EkskulPages.riwayatPenilaian(root);
       }
     });
     register('absensi', {

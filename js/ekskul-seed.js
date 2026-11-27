@@ -10,6 +10,7 @@
 var EkskulSeed = (function () {
   var PREFIX = EkskulConfig.PREFIX;
   var FLAG_VERSI = PREFIX + 'seed_v2';
+  var FLAG_UP = PREFIX + 'seed_v3_up';
 
   function key(collection) {
     return PREFIX + collection;
@@ -80,18 +81,19 @@ var EkskulSeed = (function () {
     }));
   }
 
-  // Nilai contoh per sesi: dasar + tren (naik/turun/stabil) + variasi kecil.
+  // Nilai contoh per sesi: nilai dasar siswa + tren ringan + variasi kecil
+  // (skala 1-10) sehingga rata-rata akhirnya stabil di sekitar nilai dasar.
   function nilaiSesi(dasar, trend, sesi) {
     var values = {};
     var params = EkskulStore.all('parameters');
     params.forEach(function (p, i) {
-      var v = dasar + trend * sesi + ((i + sesi) % 3) - 1;
-      if (v < 4) v = 4;
+      var v = Math.round(dasar + trend * (sesi - 2) * 0.3 + ((i + sesi) % 3) - 1);
+      if (v < 1) v = 1;
       if (v > 10) v = 10;
       values[p.id] = v;
     });
-    var kedis = dasar + trend * sesi + (sesi % 2);
-    if (kedis < 4) kedis = 4;
+    var kedis = Math.round(dasar + trend * (sesi - 2) * 0.3 + (sesi % 2 ? 0.5 : -0.5));
+    if (kedis < 1) kedis = 1;
     if (kedis > 10) kedis = 10;
     return { values: values, kedisiplinan: kedis };
   }
@@ -134,26 +136,34 @@ var EkskulSeed = (function () {
   ];
 
   var PELATIH = [
-    { nama: 'Hendra Gunawan', kontak: '0812-0000-0001', sekolah: ['cendekia', 'bahagia'] },
-    { nama: 'Siska Ramadhani', kontak: 'siska.ramadhani@example.test', sekolah: ['bahagia', 'harapan'] }
+    {
+      nama: 'Hendra Gunawan', kontak: '0812-0000-0001', sekolah: ['cendekia', 'bahagia'],
+      username: 'pelatih.hendra'
+    },
+    {
+      nama: 'Siska Ramadhani', kontak: 'siska.ramadhani@example.test', sekolah: ['bahagia', 'harapan'],
+      username: 'pelatih.siska'
+    }
   ];
 
+  // Nilai dasar per siswa (skala 1-10) sengaja disebar agar hasil akhirnya
+  // memunculkan semua grade A sampai E pada beberapa siswa.
   var SISWA = [
-    { nama: 'Budi Santoso', kelas: '8A', jk: 'Laki-laki', usia: 13, username: 'demo.budi', sekolah: 'cendekia', dasar: 8, trend: 1 },
-    { nama: 'Siti Aminah', kelas: '8B', jk: 'Perempuan', usia: 13, username: 'demo.siti', sekolah: 'cendekia', dasar: 7, trend: 0 },
-    { nama: 'Andi Wijaya', kelas: '7A', jk: 'Laki-laki', usia: 12, username: 'demo.andi', sekolah: 'cendekia', dasar: 6, trend: 1 },
-    { nama: 'Rina Amelia', kelas: '9A', jk: 'Perempuan', usia: 14, username: 'demo.rina', sekolah: 'cendekia', dasar: 9, trend: 0 },
-    { nama: 'Doni Kurniawan', kelas: '10A', jk: 'Laki-laki', usia: 15, username: 'demo.doni', sekolah: 'cendekia', dasar: 5, trend: -1 },
-    { nama: 'Maya Puspita', kelas: '7B', jk: 'Perempuan', usia: 12, username: 'demo.maya', sekolah: 'bahagia', dasar: 8, trend: 0 },
-    { nama: 'Rizky Ramadhan', kelas: '9B', jk: 'Laki-laki', usia: 14, username: 'demo.rizky', sekolah: 'bahagia', dasar: 7, trend: 1 },
-    { nama: 'Nabila Putri', kelas: '11A', jk: 'Perempuan', usia: 16, username: 'demo.nabila', sekolah: 'bahagia', dasar: 6, trend: 0 },
-    { nama: 'Fajar Nugroho', kelas: '12A', jk: 'Laki-laki', usia: 17, username: 'demo.fajar', sekolah: 'bahagia', dasar: 8, trend: -1 },
-    { nama: 'Intan Permata', kelas: '10B', jk: 'Perempuan', usia: 15, username: 'demo.intan', sekolah: 'bahagia', dasar: 9, trend: 1 },
-    { nama: 'Galih Pratama', kelas: '7C', jk: 'Laki-laki', usia: 12, username: 'demo.galih', sekolah: 'harapan', dasar: 5, trend: 1 },
-    { nama: 'Dewi Larasati', kelas: '8C', jk: 'Perempuan', usia: 13, username: 'demo.dewi', sekolah: 'harapan', dasar: 7, trend: 0 },
-    { nama: 'Bayu Saputra', kelas: '11B', jk: 'Laki-laki', usia: 16, username: 'demo.bayu', sekolah: 'harapan', dasar: 6, trend: -1 },
-    { nama: 'Citra Ayu', kelas: '12B', jk: 'Perempuan', usia: 17, username: 'demo.citra', sekolah: 'harapan', dasar: 8, trend: 0 },
-    { nama: 'Yoga Permana', kelas: '9C', jk: 'Laki-laki', usia: 14, username: 'demo.yoga', sekolah: 'harapan', dasar: 7, trend: 1 }
+    { nama: 'Budi Santoso', kelas: '8A', jk: 'Laki-laki', usia: 13, username: 'demo.budi', sekolah: 'cendekia', dasar: 9.3, trend: 0.5 },
+    { nama: 'Siti Aminah', kelas: '8B', jk: 'Perempuan', usia: 13, username: 'demo.siti', sekolah: 'cendekia', dasar: 8.8, trend: 0 },
+    { nama: 'Andi Wijaya', kelas: '7A', jk: 'Laki-laki', usia: 12, username: 'demo.andi', sekolah: 'cendekia', dasar: 7.3, trend: 0.5 },
+    { nama: 'Rina Amelia', kelas: '9A', jk: 'Perempuan', usia: 14, username: 'demo.rina', sekolah: 'cendekia', dasar: 9.0, trend: 0 },
+    { nama: 'Doni Kurniawan', kelas: '10A', jk: 'Laki-laki', usia: 15, username: 'demo.doni', sekolah: 'cendekia', dasar: 5.2, trend: -0.5 },
+    { nama: 'Maya Puspita', kelas: '7B', jk: 'Perempuan', usia: 12, username: 'demo.maya', sekolah: 'bahagia', dasar: 8.3, trend: 0 },
+    { nama: 'Rizky Ramadhan', kelas: '9B', jk: 'Laki-laki', usia: 14, username: 'demo.rizky', sekolah: 'bahagia', dasar: 7.8, trend: 0.5 },
+    { nama: 'Nabila Putri', kelas: '11A', jk: 'Perempuan', usia: 16, username: 'demo.nabila', sekolah: 'bahagia', dasar: 6.2, trend: 0 },
+    { nama: 'Fajar Nugroho', kelas: '12A', jk: 'Laki-laki', usia: 17, username: 'demo.fajar', sekolah: 'bahagia', dasar: 6.6, trend: -0.5 },
+    { nama: 'Intan Permata', kelas: '10B', jk: 'Perempuan', usia: 15, username: 'demo.intan', sekolah: 'bahagia', dasar: 8.7, trend: 0.5 },
+    { nama: 'Galih Pratama', kelas: '7C', jk: 'Laki-laki', usia: 12, username: 'demo.galih', sekolah: 'harapan', dasar: 4.2, trend: 0.5 },
+    { nama: 'Dewi Larasati', kelas: '8C', jk: 'Perempuan', usia: 13, username: 'demo.dewi', sekolah: 'harapan', dasar: 7.1, trend: 0 },
+    { nama: 'Bayu Saputra', kelas: '11B', jk: 'Laki-laki', usia: 16, username: 'demo.bayu', sekolah: 'harapan', dasar: 4.6, trend: -0.5 },
+    { nama: 'Citra Ayu', kelas: '12B', jk: 'Perempuan', usia: 17, username: 'demo.citra', sekolah: 'harapan', dasar: 5.8, trend: 0 },
+    { nama: 'Yoga Permana', kelas: '9C', jk: 'Laki-laki', usia: 14, username: 'demo.yoga', sekolah: 'harapan', dasar: 3.0, trend: 0.5 }
   ];
 
   // 5 sesi latihan mingguan (28, 21, 14, 7, 2 hari lalu) untuk tren.
@@ -173,17 +183,23 @@ var EkskulSeed = (function () {
 
   function jalankanMuat() {
     if (localStorage.getItem(FLAG_VERSI) === '1') {
-      return Promise.resolve({ sudah: true, akun: daftarAkun() });
+      // Instalasi lama (seed v2): perbarui data contoh (akun pelatih,
+      // sebaran nilai grade A-E, penanda isDummy) sekali jalan saja.
+      return perbaruiDummy().then(function (diperbarui) {
+        return { sudah: true, akun: daftarAkun(), ringkasan: ringkasanDummy(), diperbarui: diperbarui };
+      });
     }
 
     return EkskulStore.init().then(function () {
       return Promise.all([
         buatAkun('demo1234'),
-        buatAkun('siswa1234')
+        buatAkun('siswa1234'),
+        buatAkun('pelatih1234')
       ]);
     }).then(function (hashes) {
       var hashDemo = hashes[0];
       var hashSiswa = hashes[1];
+      var hashPelatih = hashes[2];
       var waktu = new Date().toISOString();
 
       bersihkanSeedLama();
@@ -196,7 +212,7 @@ var EkskulSeed = (function () {
           id: uid('schools'), nama: row.nama, alamat: row.alamat,
           username: row.username,
           password_hash: hashDemo.password_hash, password_salt: hashDemo.password_salt,
-          status: 'aktif', diinput_oleh: 'seed', dibuat_pada: waktu
+          status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
         };
         schools.push(s);
         sekolahByKey[row.key] = s;
@@ -211,19 +227,24 @@ var EkskulSeed = (function () {
           sekolah_id: sekolahByKey[row.sekolah].id,
           username: row.username,
           password_hash: hashDemo.password_hash, password_salt: hashDemo.password_salt,
-          status: 'aktif', diinput_oleh: 'seed', dibuat_pada: waktu
+          status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
         });
       });
       write('teachers', teachers);
 
-      /* --- 2 pelatih ekskul (data, tanpa akun login) --- */
+      /* --- 2 pelatih ekskul dengan akun login (penilai teknik/fisik/kedisiplinan) --- */
       var coaches = read('coaches');
+      var pelatihByKey = {};
       PELATIH.forEach(function (row) {
-        coaches.push({
+        var c = {
           id: uid('coaches'), nama: row.nama, kontak: row.kontak,
           sekolah_ids: row.sekolah.map(function (k) { return sekolahByKey[k].id; }),
-          diinput_oleh: 'seed', dibuat_pada: waktu
-        });
+          username: row.username,
+          password_hash: hashPelatih.password_hash, password_salt: hashPelatih.password_salt,
+          status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
+        };
+        coaches.push(c);
+        pelatihByKey[row.nama] = c;
       });
       write('coaches', coaches);
 
@@ -232,6 +253,15 @@ var EkskulSeed = (function () {
       var assessments = read('assessments');
       var attendance = read('attendance');
       var byName = {};
+
+      // Penilaian contoh diatribusikan ke akun pelatih dummy sesuai sekolah.
+      function pelatihUntuk(sekolahKey, idx) {
+        if (sekolahKey === 'harapan') return pelatihByKey['Siska Ramadhani'];
+        if (sekolahKey === 'bahagia') {
+          return idx % 2 ? pelatihByKey['Siska Ramadhani'] : pelatihByKey['Hendra Gunawan'];
+        }
+        return pelatihByKey['Hendra Gunawan'];
+      }
 
       var maxLama = 0;
       students.forEach(function (s) {
@@ -247,19 +277,23 @@ var EkskulSeed = (function () {
           sekolah_id: sekolahByKey[row.sekolah].id,
           username: row.username,
           password_hash: hashSiswa.password_hash, password_salt: hashSiswa.password_salt,
-          status: 'aktif', diinput_oleh: 'seed', dibuat_pada: waktu
+          status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
         };
         students.push(siswa);
         byName[row.nama] = siswa;
 
-        // Penilaian 5 sesi mingguan (tren naik/turun/stabil).
+        // Penilaian 5 sesi mingguan (tren ringan, sebaran nilai untuk grade A-E).
+        var pelatih = pelatihUntuk(row.sekolah, idx);
         TANGGAL_SESI.forEach(function (mundur, sesi) {
           var nilai = nilaiSesi(row.dasar, row.trend, sesi);
           assessments.push({
             id: uid('assessments'), siswa_id: siswa.id, tanggal: hariLalu(mundur),
             values: nilai.values, kedisiplinan: nilai.kedisiplinan,
-            catatan: 'Latihan rutin (data contoh)', diinput_oleh: 'seed',
-            dibuat_pada: waktu
+            catatan: 'Latihan rutin (data contoh)',
+            diinput_oleh: pelatih ? pelatih.id : 'seed',
+            diinput_peran: 'pelatih',
+            pelatih_id: pelatih ? pelatih.id : '',
+            isDummy: true, dibuat_pada: waktu
           });
         });
 
@@ -274,7 +308,7 @@ var EkskulSeed = (function () {
             id: uid('attendance'), siswa_id: siswa.id, tanggal: hariLalu(mundur),
             status: status, jam_mulai: '16:00', jam_selesai: '18:00',
             alasan: status === 'Hadir' ? '' : status + ' (contoh)',
-            diinput_oleh: 'seed', dibuat_pada: waktu
+            isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
           });
         });
       });
@@ -321,14 +355,15 @@ var EkskulSeed = (function () {
           turnamen: row.turnamen, kategori: row.kategori, lawan: row.lawan,
           hasil: row.hasil,
           siswa_ids: row.peserta.map(function (n) { return byName[n].id; }),
-          skor_sets: row.skor, catatan: 'Data contoh', diinput_oleh: 'seed',
-          dibuat_pada: waktu
+          skor_sets: row.skor, catatan: 'Data contoh',
+          isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
         });
       });
       write('matches', matches);
 
       localStorage.setItem(FLAG_VERSI, '1');
-      return { sudah: false, akun: daftarAkun() };
+      localStorage.setItem(FLAG_UP, '1');
+      return { sudah: false, akun: daftarAkun(), ringkasan: ringkasanDummy() };
     });
   }
 
@@ -340,11 +375,157 @@ var EkskulSeed = (function () {
     GURU.forEach(function (g) {
       akun.push({ peran: 'Guru', nama: g.nama, username: g.username, password: 'demo1234' });
     });
+    PELATIH.forEach(function (p) {
+      akun.push({ peran: 'Pelatih', nama: p.nama, username: p.username, password: 'pelatih1234' });
+    });
     SISWA.forEach(function (s) {
       akun.push({ peran: 'Siswa', nama: s.nama, username: s.username, password: 'siswa1234' });
     });
     return akun;
   }
 
-  return { muat: muat, daftarAkun: daftarAkun };
+  // Jumlah ringkas data contoh (untuk ditampilkan di antarmuka TANPA
+  // daftar akun/kata sandi — daftar itu hanya untuk laporan).
+  function ringkasanDummy() {
+    function hitung(koleksi, filter) {
+      return read(koleksi).filter(filter || function () {
+        return true;
+      }).length;
+    }
+    var dummy = function (r) {
+      return !!(r && (r.isDummy === true || r.diinput_oleh === 'seed' || String(r.username || '').indexOf('demo.') === 0));
+    };
+    return {
+      sekolah: hitung('schools', dummy),
+      guru: hitung('teachers', dummy),
+      pelatih: hitung('coaches', dummy),
+      siswa: hitung('students', dummy),
+      penilaian: hitung('assessments', dummy),
+      absensi: hitung('attendance', dummy),
+      pertandingan: hitung('matches', dummy)
+    };
+  }
+
+  // Hapus HANYA data contoh (berpenanda isDummy / diinput_oleh 'seed' /
+  // akun demo.*). Data nyata pengguna tidak disentuh.
+  function hapusDataDummy() {
+    var dummy = function (r) {
+      return !!(r && (r.isDummy === true || r.diinput_oleh === 'seed' || String(r.username || '').indexOf('demo.') === 0));
+    };
+    var jumlah = 0;
+    ['schools', 'students', 'teachers', 'coaches', 'assessments', 'attendance', 'matches'].forEach(function (k) {
+      var items = read(k);
+      var next = items.filter(function (r) {
+        return !dummy(r);
+      });
+      jumlah += items.length - next.length;
+      write(k, next);
+    });
+    localStorage.removeItem(FLAG_VERSI);
+    localStorage.removeItem(FLAG_UP);
+    return jumlah;
+  }
+
+  // Pembaruan data contoh untuk instalasi lama (seed v2) — berjalan sekali:
+  // memberi akun pada pelatih dummy, menyebar ulang nilai penilaian agar
+  // grade A-E muncul, dan menandai isDummy. Data nyata tidak disentuh.
+  function perbaruiDummy() {
+    if (localStorage.getItem(FLAG_UP) === '1') return Promise.resolve(0);
+    var jumlah = 0;
+
+    var coachesAwal = read('coaches');
+    var perluAkun = coachesAwal.filter(function (c) {
+      return c && (c.isDummy === true || c.diinput_oleh === 'seed') && !c.username;
+    });
+
+    return (perluAkun.length ? buatAkun('pelatih1234') : Promise.resolve(null)).then(function (hashPelatih) {
+      if (hashPelatih) {
+        var coaches = read('coaches');
+        coaches.forEach(function (c) {
+          if (c && (c.isDummy === true || c.diinput_oleh === 'seed') && !c.username) {
+            var def = null;
+            PELATIH.forEach(function (p) {
+              if (p.nama === c.nama) def = p;
+            });
+            c.username = def ? def.username : 'pelatih.' + String(c.nama || 'ekskul').toLowerCase().replace(/[^a-z0-9]+/g, '');
+            c.password_hash = hashPelatih.password_hash;
+            c.password_salt = hashPelatih.password_salt;
+            c.status = 'aktif';
+            c.isDummy = true;
+            jumlah++;
+          }
+        });
+        write('coaches', coaches);
+      }
+
+      var targetDariNama = {};
+      SISWA.forEach(function (row) {
+        targetDariNama[row.nama] = row;
+      });
+      var pelatihDariNama = {};
+      read('coaches').forEach(function (c) {
+        pelatihDariNama[c.nama] = c;
+      });
+
+      var students = read('students');
+      var siswaDummy = {};
+      students.forEach(function (s) {
+        if (s && (s.isDummy === true || s.diinput_oleh === 'seed' || String(s.username || '').indexOf('demo.') === 0)) {
+          s.isDummy = true;
+          siswaDummy[s.id] = s;
+        }
+      });
+      write('students', students);
+
+      var assessments = read('assessments');
+      var sesiDariTanggal = {};
+      TANGGAL_SESI.forEach(function (mundur, i) {
+        sesiDariTanggal[hariLalu(mundur)] = i;
+      });
+      assessments.forEach(function (a) {
+        if (!a) return;
+        var sx = siswaDummy[a.siswa_id];
+        if (!sx && a.diinput_oleh !== 'seed' && a.isDummy !== true) return;
+        a.isDummy = true;
+        var target = sx ? targetDariNama[sx.nama] : null;
+        if (target) {
+          var nilai = nilaiSesi(target.dasar, target.trend, sesiDariTanggal[a.tanggal] || 0);
+          a.values = nilai.values;
+          a.kedisiplinan = nilai.kedisiplinan;
+          var pelatih = target.sekolah === 'harapan'
+            ? pelatihDariNama['Siska Ramadhani']
+            : pelatihDariNama['Hendra Gunawan'];
+          if (pelatih) {
+            a.diinput_oleh = pelatih.id;
+            a.diinput_peran = 'pelatih';
+            a.pelatih_id = pelatih.id;
+          }
+        }
+        jumlah++;
+      });
+      write('assessments', assessments);
+
+      ['teachers', 'attendance', 'matches'].forEach(function (k) {
+        var items = read(k);
+        items.forEach(function (r) {
+          if (r && (r.diinput_oleh === 'seed' || r.isDummy === true) && r.isDummy !== true) {
+            r.isDummy = true;
+            jumlah++;
+          }
+        });
+        write(k, items);
+      });
+
+      localStorage.setItem(FLAG_UP, '1');
+      return jumlah;
+    });
+  }
+
+  return {
+    muat: muat,
+    daftarAkun: daftarAkun,
+    ringkasanDummy: ringkasanDummy,
+    hapusDataDummy: hapusDataDummy,
+    perbaruiDummy: perbaruiDummy
+  };
 })();

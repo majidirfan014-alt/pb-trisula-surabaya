@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <title>Daftar Ekstrakurikuler — PB TRISULA SURABAYA</title>
   <link rel="stylesheet" href="css/style.css?v=8">
-  <link rel="stylesheet" href="css/ekskul.css?v=3">
+  <link rel="stylesheet" href="css/ekskul.css?v=5">
 </head>
 <body>
   <div class="auth-wrap">
@@ -40,6 +40,7 @@
 
         <div class="tabs" role="tablist" id="eks-tab">
           <button type="button" class="tab active" data-mode="sekolah" role="tab">Daftar Sekolah</button>
+          <button type="button" class="tab" data-mode="guru" role="tab">Daftar Guru</button>
           <button type="button" class="tab" data-mode="siswa" role="tab">Daftar Siswa/Siswi</button>
         </div>
 
@@ -81,6 +82,60 @@
           </div>
           <button class="btn btn-block" type="submit">Daftarkan Sekolah</button>
           <p class="hint-kecil mt-2 mb-0">Setelah mendaftar, akun berstatus <b>Menunggu Persetujuan</b> dan baru bisa dipakai masuk setelah disetujui Superadmin.</p>
+        </form>
+
+        <!-- ===== Tab: Daftar Guru ===== -->
+        <form id="eks-form-guru" hidden novalidate>
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label class="label" for="gr-nama">Nama Guru <span class="req">*</span></label>
+              <input class="input" type="text" id="gr-nama" name="nama" placeholder="Nama lengkap guru" required>
+              <div class="field-error" data-error-for="nama"></div>
+            </div>
+            <div class="field">
+              <label class="label" for="gr-no-hp">No. HP (opsional)</label>
+              <input class="input" type="text" id="gr-no-hp" name="no_hp" placeholder="08xxxxxxxxxx">
+            </div>
+          </div>
+          <div class="field">
+            <label class="label" for="gr-cari-sekolah">Sekolah <span class="req">*</span></label>
+            <p class="hint-kecil">Ketik nama sekolah untuk mencari, lalu pilih dari daftar (hanya sekolah yang sudah terdaftar dan disetujui).</p>
+            <input class="input" type="search" id="gr-cari-sekolah" placeholder="Cari sekolah terdaftar..." autocomplete="off">
+            <div class="combo-hasil" id="gr-daftar-sekolah" hidden></div>
+            <input type="hidden" id="gr-sekolah-id" value="">
+            <div class="help" id="gr-sekolah-terpilih">Belum ada sekolah dipilih.</div>
+            <div class="field-error" data-error-for="sekolah"></div>
+          </div>
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label class="label" for="gr-username">Nama Pengguna <span class="req">*</span></label>
+              <input class="input" type="text" id="gr-username" name="username" autocomplete="off" placeholder="untuk masuk ke akun guru" required>
+              <div class="help">Harus unik, tidak dipakai akun lain.</div>
+              <div class="field-error" data-error-for="username"></div>
+            </div>
+            <div class="field">
+              <label class="label" for="gr-password">Kata Sandi <span class="req">*</span></label>
+              <div class="pw-wrap">
+                <input class="input" type="password" id="gr-password" name="password" autocomplete="new-password" placeholder="minimal 6 karakter" required>
+                <button type="button" class="pw-toggle" data-pw-toggle="gr-password">Lihat</button>
+              </div>
+              <div class="field-error" data-error-for="password"></div>
+            </div>
+          </div>
+          <div class="field">
+            <label class="label" for="gr-password2">Ulangi Kata Sandi <span class="req">*</span></label>
+            <div class="pw-wrap">
+              <input class="input" type="password" id="gr-password2" name="password2" autocomplete="new-password" placeholder="ketik ulang kata sandi" required>
+              <button type="button" class="pw-toggle" data-pw-toggle="gr-password2">Lihat</button>
+            </div>
+            <div class="field-error" data-error-for="password2"></div>
+          </div>
+          <div id="guru-tanpa-sekolah" hidden>
+            <div class="pesan-panel warn"><b>Belum ada sekolah terdaftar.</b> Daftarkan sekolah terlebih dahulu —
+              <a href="#" data-mode="sekolah">buka tab Daftar Sekolah</a>.</div>
+          </div>
+          <button class="btn btn-block" type="submit" id="gr-daftar">Daftarkan Guru</button>
+          <p class="hint-kecil mt-2 mb-0">Akun guru berstatus <b>Menunggu Persetujuan</b> sampai disetujui Superadmin, baru bisa dipakai masuk. Setelah disetujui, guru melihat data sekolah yang dipilihnya.</p>
         </form>
 
         <!-- ===== Tab: Daftar Siswa/Siswi ===== -->
@@ -158,7 +213,7 @@
   </div>
 
   <script src="js/utils.js?v=8"></script>
-  <script src="js/ekskul-store.js?v=3"></script>
+  <script src="js/ekskul-store.js?v=5"></script>
   <script>
     (function () {
       var jalan = false;
@@ -219,12 +274,13 @@
         });
       }
 
-      /* ----- Pencarian sekolah pada tab siswa ----- */
-      function bindSekolahSearch() {
-        var cari = document.getElementById('sw-cari-sekolah');
-        var daftar = document.getElementById('sw-daftar-sekolah');
-        var hiddenId = document.getElementById('sw-sekolah-id');
-        var terpilih = document.getElementById('sw-sekolah-terpilih');
+      /* ----- Pencarian sekolah (tab siswa & tab guru) ----- */
+      function bindSekolahSearch(prefix) {
+        var cari = document.getElementById(prefix + '-cari-sekolah');
+        var daftar = document.getElementById(prefix + '-daftar-sekolah');
+        var hiddenId = document.getElementById(prefix + '-sekolah-id');
+        var terpilih = document.getElementById(prefix + '-sekolah-terpilih');
+        if (!cari || !daftar || !hiddenId || !terpilih) return;
 
         function render(q) {
           var list = sekolahAktifList().filter(function (s) {
@@ -269,20 +325,41 @@
         });
       }
 
-      /* ----- Tab switching ----- */
-      function bindTabs() {
+      /* ----- Tab switching (3 tab) ----- */
+      function setMode(mode) {
         var tabs = document.getElementById('eks-tab');
         var formSekolah = document.getElementById('eks-form-sekolah');
+        var formGuru = document.getElementById('eks-form-guru');
         var formSiswa = document.getElementById('eks-form-siswa');
-        tabs.addEventListener('click', function (e) {
+        if (formSekolah) formSekolah.hidden = mode !== 'sekolah';
+        if (formGuru) formGuru.hidden = mode !== 'guru';
+        if (formSiswa) formSiswa.hidden = mode !== 'siswa';
+        tabs.querySelectorAll('[data-mode]').forEach(function (b) {
+          b.classList.toggle('active', b.getAttribute('data-mode') === mode);
+        });
+        var sub = document.getElementById('eks-daftar-sub');
+        if (sub) {
+          sub.textContent = mode === 'guru'
+            ? 'Pendaftaran guru ekstrakurikuler (akun menunggu persetujuan Superadmin).'
+            : mode === 'siswa'
+              ? 'Pendaftaran siswa/siswi sekolah (langsung mendapat akun login).'
+              : 'Pendaftaran sekolah baru (akun menunggu persetujuan Superadmin).';
+        }
+        if (mode === 'guru') {
+          var kosong = !sekolahAktifList().length;
+          var panelKosong = document.getElementById('guru-tanpa-sekolah');
+          var tombolDaftar = document.getElementById('gr-daftar');
+          if (panelKosong) panelKosong.hidden = !kosong;
+          if (tombolDaftar) tombolDaftar.disabled = kosong;
+        }
+      }
+
+      function bindTabs() {
+        document.addEventListener('click', function (e) {
           var btn = e.target.closest ? e.target.closest('[data-mode]') : null;
           if (!btn) return;
-          var mode = btn.getAttribute('data-mode');
-          tabs.querySelectorAll('[data-mode]').forEach(function (b) {
-            b.classList.toggle('active', b === btn);
-          });
-          formSekolah.hidden = mode !== 'sekolah';
-          formSiswa.hidden = mode !== 'siswa';
+          if (btn.tagName === 'A') e.preventDefault();
+          setMode(btn.getAttribute('data-mode'));
         });
       }
 
@@ -409,7 +486,57 @@
           simpan();
         });
 
-        bindSekolahSearch();
+        /* ----- Submit: Daftar Guru ----- */
+        var formGuru = document.getElementById('eks-form-guru');
+        formGuru.addEventListener('submit', function (e) {
+          e.preventDefault();
+          clearErrors(formGuru);
+          var nama = document.getElementById('gr-nama').value.trim();
+          var noHp = document.getElementById('gr-no-hp').value.trim();
+          var sekolahId = document.getElementById('gr-sekolah-id').value;
+          var username = document.getElementById('gr-username').value.trim();
+          var password = document.getElementById('gr-password').value;
+          var password2 = document.getElementById('gr-password2').value;
+          var valid = true;
+
+          if (!nama) { showError(formGuru, 'nama', 'Nama guru wajib diisi.'); valid = false; }
+          if (!sekolahId) { showError(formGuru, 'sekolah', 'Pilih sekolah dari daftar.'); valid = false; }
+          if (!username) {
+            showError(formGuru, 'username', 'Nama pengguna wajib diisi.');
+            valid = false;
+          } else if (EkskulData.usernameTaken(username)) {
+            showError(formGuru, 'username', 'Nama pengguna sudah dipakai atau tidak boleh dipakai.');
+            valid = false;
+          }
+          if (password.length < 6) {
+            showError(formGuru, 'password', 'Kata sandi minimal 6 karakter.');
+            valid = false;
+          } else if (password !== password2) {
+            showError(formGuru, 'password2', 'Ketikan kata sandi tidak sama.');
+            valid = false;
+          }
+          if (!valid) return;
+
+          var btn = formGuru.querySelector('button[type="submit"]');
+          btn.disabled = true;
+          EkskulData.daftarGuru({
+            nama: nama, no_hp: noHp, sekolah_id: sekolahId,
+            username: username, password: password
+          }).then(function () {
+            formGuru.reset();
+            document.getElementById('gr-sekolah-id').value = '';
+            document.getElementById('gr-sekolah-terpilih').textContent = 'Belum ada sekolah dipilih.';
+            tampilkanSukses('Pendaftaran guru diterima!',
+              'Akun guru "' + nama + '" berstatus Menunggu Persetujuan. Silakan tunggu Superadmin menyetujui, lalu Anda bisa masuk dengan nama pengguna "' + username + '".');
+          }, function (err) {
+            showError(formGuru, 'username', err.message || 'Pendaftaran gagal.');
+          }).then(function () {
+            btn.disabled = false;
+          });
+        });
+
+        bindSekolahSearch('sw');
+        bindSekolahSearch('gr');
       }
 
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

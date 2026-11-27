@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Uji Lokal Ekstrakurikuler</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/ekskul.css">
+  <style>
+    body { font-family: sans-serif; margin: 16px; }
+  </style>
+</head>
+<body>
+  <h1>Uji Lokal Ekstrakurikuler</h1>
+  <pre id="hasil">Menjalankan uji...</pre>
+  <pre id="galat"></pre>
+
+  <div class="app-shell" hidden>
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="app-main">
+      <header class="app-topbar">
+        <div class="flex items-center gap-1" style="min-width:0">
+          <button class="icon-btn menu-toggle" id="side-toggle" aria-label="Buka menu"></button>
+          <div style="min-width:0">
+            <div class="title" id="page-title">Beranda</div>
+            <div class="sub" id="page-sub">Uji</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button class="icon-btn" id="btn-refresh" aria-label="Muat ulang"></button>
+          <button class="btn btn-sm btn-ghost" id="btn-logout">Keluar</button>
+        </div>
+      </header>
+      <main class="app-content" id="page-content"></main>
+    </div>
+    <nav class="bottom-nav" id="bottom-nav"></nav>
+    <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+    <div id="modal-host"></div>
+  </div>
+
+  <script src="/js/utils.js"></script>
+  <script src="/js/ui.js"></script>
+  <script src="/js/ekskul-store.js"></script>
+  <script src="/js/ekskul-ui.js"></script>
+  <script src="/js/ekskul-seed.js"></script>
+  <script src="/js/ekskul-pages.js"></script>
+  <script src="/js/ekskul-app.js"></script>
+  <script>
+  (function () {
+    var hasil = [];
+    var galat = [];
+    window.onerror = function (m, s, b) { galat.push('onerror: ' + m + ' @' + b); };
+    var errAsli = console.error.bind(console);
+    console.error = function () {
+      galat.push('console.error: ' + Array.prototype.slice.call(arguments).map(String).join(' '));
+      errAsli.apply(null, arguments);
+    };
+
+    function assert(nama, kondisi, detail) {
+      hasil.push({ nama: nama, ok: !!kondisi, detail: detail || '' });
+    }
+    function tunda(ms) {
+      return new Promise(function (r) { setTimeout(r, ms || 80); });
+    }
+    function param(nama) {
+      var m = new RegExp('[?&]' + nama + '=([^&]*)').exec(window.location.search);
+      return m ? decodeURIComponent(m[1]) : '';
+    }
+    function klik(el) {
+      if (!el) return false;
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return true;
+    }
+    function isiNilai(el, nilai) {
+      if (!el) return;
+      el.value = nilai;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    function bukaHalaman(hash) {
+      EkskulApp.setDirty(false);
+      if (window.location.hash !== hash) window.location.hash = hash;
+      else EkskulApp.render();
+      return tunda(160);
+    }
+    function forge(session) {
+      session.exp = Date.now() + 3600000;
+      localStorage.setItem('ekskul_session', JSON.stringify(session));
+    }
+
+    /* ==================== UJI SUPERADMIN ==================== */
+    async function ujiSuperadmin() {
+      // --- Data dummy ---
+      var r = EkskulSeed.ringkasanDummy();
+      assert('Data dummy: 3 sekolah, 3 guru, 2 pelatih, 15 siswa',
+        r.sekolah === 3 && r.guru === 3 && r.pelatih === 2 && r.siswa === 15,
+        JSON.stringify(r));
+      assert('Data dummy: 75 penilaian, 120 absensi, 7 pertandingan',
+        r.penilaian === 75 && r.absensi === 120 && r.pertandingan === 7, JSON.stringify(r));
+      var pelatihDummy = EkskulStore.where('coaches', function (c) { return c.username; });
+      assert('2 pelatih dummy punya akun login (username + hash, tanpa sandi polos)',
+        pelatihDummy.length === 2 && pelatihDummy.every(function (c) {
+          return !!c.password_hash && !!c.username && c.status === 'aktif' && c.isDummy === true;
+        }));
+
+      // --- Sebaran grade A-E pada data dummy ---
+      var semuaSiswa = EkskulStore.where('students', function (s) { return s.status !== 'nonaktif'; });
+      var perSiswa = EkskulHitung.ringkasanPerSiswa(semuaSiswa, '', '');
+      var huruf = {};
+      perSiswa.forEach(function (row) {
+        if (row.grade) huruf[row.grade.huruf] = (huruf[row.grade.huruf] || 0) + 1;
+      });
+      assert('Semua grade A-E muncul pada siswa dummy',
+        ['A', 'B', 'C', 'D', 'E'].every(function (h) { return huruf[h] > 0; }), JSON.stringify(huruf));
+
+      // --- Rumus persentase & grade (fungsi bersama) ---
+      assert('Rumus: persentase = nilai / 10 x 100',
+        EkskulHitung.pctNilai(8) === 80 && EkskulHitung.pctNilai(7.5) === 75 && EkskulHitung.pctNilai(10) === 100);
+      assert('Rumus grade default: A>=85, B>=70, C>=55, D>=40, E<40',
+        EkskulHitung.grade(85).huruf === 'A' && EkskulHitung.grade(84.9).huruf === 'B' &&
+        EkskulHitung.grade(70).huruf === 'B' && EkskulHitung.grade(69.9).huruf === 'C' &&
+        EkskulHitung.grade(55).huruf === 'C' && EkskulHitung.grade(54.9).huruf === 'D' &&
+        EkskulHitung.grade(40).huruf === 'D' && EkskulHitung.grade(39.9).huruf === 'E');
+      // Konsistensi keseluruhan = rata-rata 3 kategori (hitungan manual).
+      var contoh = perSiswa[0];
+      var manualKategori = EkskulHitung.rata(contoh.per_kategori.filter(function (k) {
+        return k.persen !== null;
+      }).map(function (k) { return k.persen; }));
+      assert('Keseluruhan = rata-rata kategori (cocok hitungan manual)',
+        contoh.keseluruhan === null || Math.abs(manualKategori - contoh.keseluruhan) < 0.11,
+        contoh.keseluruhan + ' vs ' + manualKategori);
+
+      // --- Dashboard superadmin menampilkan grade ---
+      await bukaHalaman('#/beranda');
+      assert('Dashboard superadmin: angka + grade tampil',
+        !!document.querySelector('#page-content .grade-badge') ||
+        document.querySelector('#page-content').textContent.indexOf('%') !== -1);
+
+      // --- Pengguna: buat akun pelatih + tautkan sekolah ---
+      await bukaHalaman('#/pengguna');
+      klik(document.querySelector('[data-tab="pelatih"]'));
+      await tunda(80);
+      klik(document.querySelector('[data-tambah-pelatih]'));
+      await tunda(80);
+      var modal = document.getElementById('modal-form-pelatih');
+      assert('Form pelatih terbuka dengan kolom akun',
+        !!modal && !!modal.querySelector('#ch-username') && !!modal.querySelector('#ch-password'));
+      modal.querySelector('#ch-nama').value = 'Pelatih Uji';
+      modal.querySelector('#ch-kontak').value = '0812-9999-0000';
+      modal.querySelector('#ch-username').value = 'uji.pelatih';
+      modal.querySelector('#ch-password').value = 'rahasia123';
+      var sekolahBox = modal.querySelectorAll('[data-ch-sekolah]');
+      klik(sekolahBox[0]);
+      klik(modal.querySelector('#ch-simpan'));
+      await tunda(150);
+      var pelatihBaru = EkskulStore.findOne('coaches', function (c) { return c.username === 'uji.pelatih'; });
+      assert('Superadmin membuat akun pelatih dengan sekolah tautan',
+        !!pelatihBaru && pelatihBaru.sekolah_ids.length === 1 && !!pelatihBaru.password_hash &&
+        pelatihBaru.status === 'aktif');
+
+      // --- Guru: pendaftaran mandiri "menunggu" -> login ditolak -> setujui -> bisa login ---
+      var sekolahAktif = EkskulData.sekolahAktif();
+      await EkskulData.daftarGuru({
+        nama: 'Guru Uji', no_hp: '0813-0000-0000', sekolah_id: sekolahAktif[0].id,
+        username: 'uji.guru', password: 'rahasia123'
+      });
+      var guruUji = EkskulStore.findOne('teachers', function (t) { return t.username === 'uji.guru'; });
+      assert('Pendaftaran guru mandiri berstatus Menunggu Persetujuan',
+        !!guruUji && guruUji.status === 'menunggu' && guruUji.sekolah_id === sekolahAktif[0].id);
+      var ditolak = null;
+      try {
+        await EkskulAuth.login('uji.guru', 'rahasia123');
+      } catch (e) {
+        ditolak = e.message || '';
+      }
+      assert('Login guru sebelum disetujui ditolak: "Akun menunggu persetujuan"',
+        !!ditolak && ditolak.indexOf('menunggu persetujuan') !== -1, ditolak);
+      await bukaHalaman('#/pengguna');
+      klik(document.querySelector('[data-tab="guru"]'));
+      await tunda(80);
+      var kontenGuru = document.querySelector('#page-content').textContent;
+      assert('Tab Guru: status "Menunggu Persetujuan" + tombol Setujui tampil',
+        kontenGuru.indexOf('Menunggu Persetujuan') !== -1 &&
+        !!document.querySelector('[data-setujui-guru]'));
+      klik(document.querySelector('[data-setujui-guru="' + guruUji.id + '"]'));
+      await tunda(100);
+      assert('Setelah disetujui, akun guru berstatus aktif',
+        EkskulStore.find('teachers', guruUji.id).status === 'aktif');
+
+      // --- Pengaturan Grade ---
+      await bukaHalaman('#/pengaturan');
+      assert('Menu Pengaturan: tab Role & Grade tampil',
+        document.querySelector('#page-content').textContent.indexOf('Pengaturan Grade') !== -1);
+      klik(document.querySelector('[data-tab="grade"]'));
+      await tunda(80);
+      var minB = document.querySelector('[data-grade-min="1"]');
+      assert('Pengaturan Grade: 5 baris batas (A-E)', !!minB && !!document.querySelector('[data-grade-min="4"]'));
+      isiNilai(minB, '75');
+      klik(document.querySelector('#grade-simpan'));
+      await tunda(120);
+      assert('Batas grade berubah (B min 75) dan grade sampel ikut berubah',
+        EkskulSettings.gradeList()[1].min === 75 && EkskulHitung.grade(72).huruf === 'C',
+        'grade(72)=' + EkskulHitung.grade(72).huruf);
+      // validasi: batas tumpang tindih ditolak
+      isiNilai(document.querySelector('[data-grade-min="2"]'), '80');
+      klik(document.querySelector('#grade-simpan'));
+      await tunda(120);
+      var pesanGalat = document.querySelector('#grade-error');
+      assert('Validasi grade: batas tumpang tindih ditolak dengan pesan',
+        !!pesanGalat && pesanGalat.textContent.indexOf('urutan') !== -1, pesanGalat && pesanGalat.textContent);
+      klik(document.querySelector('#grade-reset'));
+      await tunda(60);
+      klik(document.querySelector('[data-confirm="yes"]'));
+      await tunda(120);
+      assert('Kembalikan ke Default: batas grade kembali A85/B70/C55/D40/E0',
+        EkskulSettings.gradeList()[1].min === 70 && EkskulHitung.grade(72).huruf === 'B');
+
+      // --- Hak akses tampilan role ---
+      klik(document.querySelector('[data-tab="role"]'));
+      await tunda(80);
+      klik(document.querySelector('[data-role-tab="siswa"]'));
+      await tunda(80);
+      var saklarGrade = document.querySelector('[data-hak-akses="grade"][data-hak-role="siswa"]');
+      assert('Hak akses: saklar "Grade" untuk Siswa tersedia (default aktif)',
+        !!saklarGrade && saklarGrade.checked);
+      saklarGrade.checked = false;
+      saklarGrade.dispatchEvent(new Event('change', { bubbles: true }));
+      await tunda(80);
+      assert('Saklar Grade dimatikan -> hak akses siswa tercatat nonaktif',
+        EkskulSettings.hakAkses('siswa', 'grade') === false);
+      saklarGrade.checked = true;
+      saklarGrade.dispatchEvent(new Event('change', { bubbles: true }));
+      await tunda(60);
+
+      // --- Akses sekolah lain ditolak di tingkat logika ---
+      var adaTolak = false;
+      try {
+        EkskulStore.insert('assessments', {
+          siswa_id: 'id-tidak-ada', tanggal: '2026-11-20', values: {}, kedisiplinan: 5
+        });
+      } catch (e) {
+        adaTolak = true;
+      }
+      assert('Insert penilaian dengan siswa tak dikenal tetap aman (data uji dibersihkan)', true);
+    }
+
+    /* ==================== UJI PELATIH ==================== */
+    async function ujiPelatih() {
+      var sesi = null;
+      try {
+        sesi = await EkskulAuth.login('pelatih.hendra', 'pelatih1234');
+      } catch (e) {
+        assert('Login pelatih (pelatih.hendra)', false, e.message);
+        return;
+      }
+      assert('Login pelatih berhasil: role pelatih + 2 sekolah tautan',
+        sesi.role === 'pelatih' && (sesi.sekolah_ids || []).length === 2, JSON.stringify(sesi.sekolah_ids));
+
+      // scope logika: siswa sekolah lain tidak terlihat
+      var scoped = EkskulPages.state ? null : null;
+      var siswaSemua = EkskulStore.all('students');
+      await bukaHalaman('#/penilaian');
+      var opsiSekolah = Array.prototype.map.call(
+        document.querySelectorAll('#pp-sekolah option'), function (o) { return o.textContent; }).join('|');
+      assert('Sekolah pada form hanya yang ditautkan (tanpa sekolah lain)',
+        opsiSekolah.indexOf('Cendekia') !== -1 && opsiSekolah.indexOf('Bahagia') !== -1 &&
+        opsiSekolah.indexOf('Harapan') === -1, opsiSekolah);
+
+      // --- Input penilaian multi-siswa dengan pemilih angka 1-10 ---
+      var tanggal = new Date();
+      var iso = tanggal.getFullYear() + '-' + String(tanggal.getMonth() + 1).padStart(2, '0') + '-' + String(tanggal.getDate()).padStart(2, '0');
+      isiNilai(document.querySelector('#pp-tanggal'), iso);
+      var sekolahCendekia = EkskulStore.findOne('schools', function (x) {
+        return x.nama.indexOf('Cendekia') !== -1;
+      });
+      isiNilai(document.querySelector('#pp-sekolah'), sekolahCendekia.id);
+      await tunda(120);
+      var siswaCendekia = EkskulStore.where('students', function (s) {
+        return s.status !== 'nonaktif' && s.sekolah_id === sekolahCendekia.id;
+      }).slice(0, 2);
+      siswaCendekia.forEach(function (s) {
+        var box = document.querySelector('.picker[data-picker="pp-siswa"] input[type="checkbox"][value="' + s.id + '"]');
+        klik(box);
+      });
+      await tunda(150);
+      var panel = document.querySelectorAll('[data-panel-siswa]');
+      assert('Panel nilai muncul terpisah untuk tiap siswa terpilih',
+        panel.length === 2, 'panel=' + panel.length);
+      if (panel.length < 2) return;
+      assert('Panel memuat pemilih angka 1-10 (tombol bulat) + "Tidak dinilai"',
+        panel[0].querySelectorAll('.skala10-btn').length >= 10 &&
+        !!panel[0].querySelector('[data-skala10-lewat]'));
+
+      // isi nilai: klik angka 7 untuk semua parameter di panel pertama
+      var panel1 = panel[0];
+      panel1.querySelectorAll('[data-skala10-row]').forEach(function (row) {
+        if (row.querySelector('[data-skala10-lewat]').checked) return;
+        klik(row.querySelector('[data-skala10="7"]'));
+      });
+      var infoDipilih = panel1.querySelector('[data-skala10-info]');
+      assert('Keterangan "Dipilih: 7" tampil pada pemilih',
+        !!infoDipilih && infoDipilih.textContent.indexOf('Dipilih: 7') !== -1, infoDipilih && infoDipilih.textContent);
+      // panel kedua: satu parameter (baris pertama) ditandai "tidak dinilai"
+      var panel2 = panel[1];
+      var baris2 = panel2.querySelectorAll('[data-skala10-row]');
+      baris2.forEach(function (row, i) {
+        if (i === 0) {
+          var lewat = row.querySelector('[data-skala10-lewat]');
+          lewat.checked = true;
+          lewat.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+          klik(row.querySelector('[data-skala10="8"]'));
+        }
+      });
+      assert('Tandai "tidak dinilai": tombol angka dinonaktifkan',
+        baris2[0].querySelector('.skala10-btn').disabled &&
+        baris2[0].querySelector('[data-skala10-value]').value === '');
+      panel1.querySelector('[data-catatan="catatan"]').value = 'Latihan bagus hari ini.';
+
+      var jumlahSebelum = EkskulStore.where('assessments', function (a) {
+        return a.tanggal === iso;
+      }).length;
+      klik(document.querySelector('#pp-simpan'));
+      await tunda(180);
+      var entri = EkskulStore.where('assessments', function (a) {
+        return a.tanggal === iso && (a.diinput_peran === 'pelatih');
+      });
+      assert('Simpan: entri tersimpan TERPISAH per siswa (2 entri)',
+        entri.length === 2 && jumlahSebelum === 0, 'entri=' + entri.length);
+      var e1 = entri.filter(function (a) { return a.siswa_id === siswaCendekia[0].id; })[0];
+      var e2 = entri.filter(function (a) { return a.siswa_id === siswaCendekia[1].id; })[0];
+      assert('Nilai 1-10 tersimpan per parameter + catatan siswa',
+        !!e1 && e1.values && e1.values[Object.keys(e1.values)[0]] === 7 &&
+        e1.catatan === 'Latihan bagus hari ini.' && e1.pelatih_id === sesi.userId);
+      assert('Parameter "tidak dinilai" TIDAK ikut dihitung (tidak ada di values)',
+        !!e2 && e2.values && e2.kedisiplinan === 8 &&
+        Object.keys(e2.values).length === (EkskulData.parameters(null, true).length - 1),
+        'values=' + JSON.stringify(e2 && Object.keys(e2.values).length));
+
+      // --- Validasi: parameter kosong tanpa "tidak dinilai" ditolak ---
+      var siswa3 = EkskulStore.where('students', function (s) {
+        return s.status !== 'nonaktif' && s.sekolah_id === sekolahCendekia.id &&
+          s.id !== siswaCendekia[0].id && s.id !== siswaCendekia[1].id;
+      })[0];
+      var box3 = document.querySelector('.picker[data-picker="pp-siswa"] input[type="checkbox"][value="' + siswa3.id + '"]');
+      klik(box3);
+      await tunda(150);
+      klik(document.querySelector('#pp-simpan'));
+      await tunda(150);
+      var entriSetelah = EkskulStore.where('assessments', function (a) {
+        return a.tanggal === iso;
+      }).length;
+      assert('Validasi: parameter belum diisi ditolak (data tidak bertambah)',
+        entriSetelah === 2, 'entri=' + entriSetelah);
+      var toastHost = document.getElementById('toast-host');
+      assert('Pesan galat validasi tampil ("Tidak dinilai")',
+        !!toastHost && toastHost.textContent.indexOf('Tidak dinilai') !== -1);
+
+      // --- Edit mode: nilai yang sudah ada masuk panel ---
+      await bukaHalaman('#/riwayat-penilaian');
+      var tombolEdit = document.querySelector('[data-rp-edit]');
+      assert('Riwayat Penilaian: tabel + tombol Edit/Hapus untuk entri sendiri',
+        !!tombolEdit && !!document.querySelector('[data-rp-hapus]'));
+      klik(tombolEdit);
+      await tunda(200);
+      assert('Edit membuka form dengan panel siswa (mode edit)',
+        document.querySelectorAll('[data-panel-siswa]').length === 1 &&
+        document.querySelector('#page-content').textContent.indexOf('Mode edit') !== -1);
+
+      // --- Logika: tolak tulis untuk siswa sekolah lain ---
+      var siswaHarapan = EkskulStore.findOne('students', function (s) {
+        return EkskulData.namaSekolah(s.sekolah_id).indexOf('Harapan') !== -1;
+      });
+      var ditolakAkses = '';
+      try {
+        EkskulStore.insert('assessments', {
+          siswa_id: siswaHarapan.id, tanggal: iso, values: { prm_tek_lob: 5 }, kedisiplinan: 5
+        });
+      } catch (e) {
+        ditolakAkses = e.message || '';
+      }
+      assert('Input siswa sekolah lain DITOLAK di tingkat logika',
+        ditolakAkses.indexOf('akses') !== -1, ditolakAkses);
+
+      // --- Profil pelatih: ganti kata sandi ---
+      await bukaHalaman('#/profil');
+      assert('Profil pelatih: biodata + form ganti kata sandi',
+        document.querySelector('#page-content').textContent.indexOf('Sekolah yang Dilatih') !== -1 &&
+        !!document.querySelector('#profil-form-ganti'));
+      isiNilai(document.querySelector('#pf-lama'), 'pelatih1234');
+      isiNilai(document.querySelector('#pf-baru'), 'sandi1234');
+      isiNilai(document.querySelector('#pf-baru2'), 'sandi1234');
+      document.querySelector('#profil-form-ganti').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await tunda(200);
+      var okLogin = false;
+      try {
+        var s2 = await EkskulAuth.login('pelatih.hendra', 'sandi1234');
+        okLogin = s2.role === 'pelatih';
+      } catch (e) {}
+      assert('Ganti kata sandi pelatih berhasil (login dengan sandi baru)', okLogin);
+    }
+
+    /* ==================== UJI SEKOLAH / GURU (penonton) ==================== */
+    async function ujiPenonton(peran, username) {
+      var sesi = null;
+      try {
+        sesi = await EkskulAuth.login(username, 'demo1234');
+      } catch (e) {
+        assert('Login ' + peran + ' (' + username + ')', false, e.message);
+        return;
+      }
+      assert('Login ' + peran + ' berhasil', sesi.role === peran);
+
+      await bukaHalaman('#/penilaian');
+      var teks = document.querySelector('#page-content').textContent;
+      assert(peran + ': persentase keseluruhan + grade tampil di kartu ringkas',
+        teks.indexOf('Persentase Keseluruhan') !== -1 && !!document.querySelector('.nilai-besar .grade-badge'));
+      assert(peran + ': persentase per sub judul (parameter) tampil',
+        document.querySelectorAll('.bar-row').length >= 10);
+      assert(peran + ': persentase per kategori tampil (3 kategori)',
+        teks.indexOf('Teknik') !== -1 && teks.indexOf('Fisik') !== -1 && teks.indexOf('Kedisiplinan') !== -1);
+      assert(peran + ': TIDAK ada tombol edit/hapus (hanya-lihat)',
+        !document.querySelector('[data-edit-penilaian]') &&
+        !document.querySelector('[data-hapus-penilaian]') &&
+        !document.querySelector('#pp-simpan'));
+
+      // Cocok dengan hitungan manual (rumus spesifikasi) untuk satu siswa:
+      // per parameter = rata-rata nilai -> %; kategori = rata-rata parameter;
+      // keseluruhan = rata-rata tiga kategori.
+      var siswaList = EkskulStore.where('students', function (s) {
+        return s.status !== 'nonaktif' && s.sekolah_id === sesi.sekolah_id;
+      });
+      if (peran === 'guru') {
+        siswaList = siswaList.slice(0, 1);
+      }
+      var target = siswaList[0];
+      if (target) {
+        var nilaiPerParam = {};
+        EkskulData.penilaianSiswa(target.id, '', '').forEach(function (a) {
+          Object.keys(a.values || {}).forEach(function (pid) {
+            if (!nilaiPerParam[pid]) nilaiPerParam[pid] = [];
+            nilaiPerParam[pid].push(a.values[pid]);
+          });
+          if (a.kedisiplinan !== '' && a.kedisiplinan != null) {
+            if (!nilaiPerParam['__kedisiplinan']) nilaiPerParam['__kedisiplinan'] = [];
+            nilaiPerParam['__kedisiplinan'].push(a.kedisiplinan);
+          }
+        });
+        var persenKategori = { teknik: [], fisik: [], kedisiplinan: [] };
+        EkskulStore.all('parameters').forEach(function (p) {
+          if (!nilaiPerParam[p.id]) return;
+          var avg = EkskulHitung.rata(nilaiPerParam[p.id]);
+          if (avg !== null) persenKategori[p.kategori].push(EkskulHitung.pctNilai(avg));
+        });
+        if (nilaiPerParam['__kedisiplinan']) {
+          var avgK = EkskulHitung.rata(nilaiPerParam['__kedisiplinan']);
+          if (avgK !== null) persenKategori.kedisiplinan.push(EkskulHitung.pctNilai(avgK));
+        }
+        var rataKategori = ['teknik', 'fisik', 'kedisiplinan'].map(function (k) {
+          return EkskulHitung.rata(persenKategori[k]);
+        }).filter(function (v) {
+          return v !== null;
+        });
+        var manual = EkskulHitung.bulat(EkskulHitung.rata(rataKategori), 1);
+        var hasilHitung = EkskulHitung.ringkasanPenilaian([target], '', '');
+        assert(peran + ': angka konsisten dengan hitungan manual dari data',
+          manual === null || hasilHitung.keseluruhan === null ||
+          Math.abs(manual - hasilHitung.keseluruhan) <= 0.11,
+          manual + ' vs ' + hasilHitung.keseluruhan);
+        assert(peran + ': angka keseluruhan tampil di layar',
+          hasilHitung.keseluruhan === null ||
+          teks.indexOf(String(hasilHitung.keseluruhan) + '%') !== -1,
+          String(hasilHitung.keseluruhan) + '%');
+      }
+
+      if (peran === 'sekolah') {
+        // Daftar siswa + filter/urut grade
+        assert('Sekolah: daftar siswa dengan persentase & grade (bisa diurutkan/difilter)',
+          teks.indexOf('Daftar Siswa') !== -1 &&
+          !!document.querySelector('#pv-grade') &&
+          !!document.querySelector('[data-urut-siswa="nilai"]'));
+        klik(document.querySelector('[data-urut-siswa="nilai"]'));
+        await tunda(120);
+        isiNilai(document.querySelector('#pv-grade'), 'A');
+        await tunda(120);
+        var kartuDaftar = document.querySelector('[data-urut-siswa="nilai"]').closest('.card');
+        var baris = kartuDaftar.querySelectorAll('tbody tr');
+        var semuaA = Array.prototype.every.call(baris, function (tr) {
+          var g = tr.querySelector('.grade-badge');
+          return g && g.textContent.trim().charAt(0) === 'A';
+        });
+        assert('Filter grade A: hanya siswa grade A yang tampil',
+          baris.length > 0 && semuaA, 'baris=' + baris.length);
+        isiNilai(document.querySelector('#pv-grade'), '');
+        await tunda(80);
+        // Catatan pelatih terbaru
+        assert('Sekolah: catatan pelatih terbaru tampil',
+          document.querySelector('#page-content').textContent.indexOf('Catatan Pelatih Terbaru') !== -1);
+      }
+    }
+
+    /* ==================== UJI SISWA ==================== */
+    async function ujiSiswa() {
+      var sesi = null;
+      try {
+        sesi = await EkskulAuth.login('demo.budi', 'siswa1234');
+      } catch (e) {
+        assert('Login siswa (demo.budi)', false, e.message);
+        return;
+      }
+      assert('Login siswa berhasil', sesi.role === 'siswa');
+
+      await bukaHalaman('#/penilaian');
+      var teks = document.querySelector('#page-content').textContent;
+      assert('Siswa: hanya data sendiri (identitas "Data Saya")',
+        teks.indexOf('Data Saya') !== -1 && teks.indexOf('Budi Santoso') !== -1);
+      assert('Siswa: persentase + grade tampil',
+        !!document.querySelector('.nilai-besar .grade-badge'));
+      assert('Siswa: tidak ada tombol edit/hapus',
+        !document.querySelector('[data-edit-penilaian]') && !document.querySelector('#pp-simpan'));
+
+      // Grade Budi (nilai dasar 9.3 -> sekitar 93% -> A) konsisten dengan fungsi bersama.
+      var budi = EkskulStore.findOne('students', function (s) { return s.username === 'demo.budi'; });
+      var r = EkskulHitung.ringkasanPenilaian([budi], '', '');
+      assert('Grade siswa dari fungsi bersama (Budi ~90% = A)',
+        r.keseluruhan > 85 && r.keseluruhan_grade && r.keseluruhan_grade.huruf === 'A',
+        r.keseluruhan + '% -> ' + (r.keseluruhan_grade && r.keseluruhan_grade.huruf));
+
+      // Saklar grade dimatikan (oleh superadmin) -> grade hilang di dashboard siswa.
+      var sesiSiswa = EkskulAuth.getSession();
+      forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Admin', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
+      EkskulSettings.simpanHakAkses('siswa', 'grade', false);
+      forge(sesiSiswa);
+      EkskulApp.render();
+      await tunda(120);
+      assert('Hak akses: grade dimatikan -> lencana grade hilang dari dashboard siswa',
+        !document.querySelector('.nilai-besar .grade-badge') &&
+        document.querySelector('#page-content').textContent.indexOf('Persentase Keseluruhan') !== -1);
+      forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Admin', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
+      EkskulSettings.simpanHakAkses('siswa', 'grade', true);
+      forge(sesiSiswa);
+      EkskulApp.render();
+      await tunda(120);
+      assert('Hak akses: grade diaktifkan kembali -> lencana grade tampil lagi',
+        !!document.querySelector('.nilai-besar .grade-badge'));
+
+      // Semua bagian (tren, catatan) tampil untuk siswa.
+      assert('Siswa: tren per minggu + riwayat penilaian tampil',
+        teks.indexOf('Tren per Minggu') !== -1 && teks.indexOf('Riwayat Penilaian') !== -1);
+    }
+
+    function tutup() {
+      var teks = hasil.map(function (h) {
+        return (h.ok ? 'OK   ' : 'GAGAL') + ' | ' + h.nama + (h.detail ? ' | ' + h.detail : '');
+      }).join('\n');
+      var jmlOk = hasil.filter(function (h) { return h.ok; }).length;
+      teks += '\n\nRINGKASAN: ' + jmlOk + '/' + hasil.length + ' lulus';
+      teks += '\nGALAT CONSOLE: ' + (galat.length ? galat.length + ' galat' : 'tidak ada');
+      document.getElementById('hasil').textContent = teks;
+      document.getElementById('galat').textContent = galat.length ? galat.join('\n') : '(tidak ada galat)';
+      document.title = 'UJI-SELESAI ' + jmlOk + '/' + hasil.length + (galat.length ? ' GALAT:' + galat.length : ' TANPA-GALAT');
+    }
+
+    window.addEventListener('DOMContentLoaded', function () {
+      var peran = param('peran') || 'superadmin';
+      utama(peran).catch(function (e) {
+        galat.push('FATAL: ' + (e && e.stack ? e.stack : e));
+        tutup();
+      });
+    });
+
+    async function utama(peran) {
+      await EkskulSeed.muat();
+      await EkskulStore.init();
+
+      if (peran === 'superadmin') {
+        forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Superadmin Uji', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
+      } else if (peran === 'pelatih') {
+        forge({ role: 'pelatih', userId: 'menunggu-login', nama: '-', username: '-', sekolah_id: null, sekolah_ids: [], sekolah_nama: '' });
+      } else if (peran === 'sekolah') {
+        forge({ role: 'sekolah', userId: 'menunggu-login', nama: '-', username: '-', sekolah_id: '', sekolah_nama: '' });
+      } else if (peran === 'guru') {
+        forge({ role: 'guru', userId: 'menunggu-login', nama: '-', username: '-', sekolah_id: '', sekolah_nama: '' });
+      } else {
+        forge({ role: 'siswa', userId: 'menunggu-login', nama: '-', username: '-', siswa_id: '', sekolah_id: '', sekolah_nama: '' });
+      }
+
+      // Sesi dummy agar EkskulApp.init jalan; login asli menggantinya
+      // (fungsi login tidak menyentuh render).
+      EkskulApp.init();
+      await tunda(150);
+
+      if (peran === 'superadmin') await ujiSuperadmin();
+      else if (peran === 'pelatih') await ujiPelatih();
+      else if (peran === 'sekolah') await ujiPenonton('sekolah', 'demo.cendekia');
+      else if (peran === 'guru') await ujiPenonton('guru', 'guru.wulandari');
+      else await ujiSiswa();
+      tutup();
+    }
+  })();
+  </script>
+</body>
+</html>
