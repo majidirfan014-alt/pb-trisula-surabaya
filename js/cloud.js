@@ -19,7 +19,7 @@ var Cloud = (function () {
 
   var KONFIG = {
     url: 'https://ezhdjhusesuwnngurouj.supabase.co', // Project URL Supabase
-    anonKey: '',          // isi "anon" / "public" API key (Settings > API)
+    anonKey: 'sb_publishable_y4stesbeGz8o-npBQG5epA_EgYYMcod', // publishable key (aman untuk browser)
     bucket: 'foto'        // bucket Storage publik untuk foto/berkas
   };
 

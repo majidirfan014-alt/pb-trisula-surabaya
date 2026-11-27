@@ -33,3 +33,13 @@ create policy "tulis_dokumen" on public.dokumen
   for all to anon, authenticated
   using (true)
   with check (true);
+
+-- ---------------------------------------------------------------------
+-- Policy Storage untuk bucket publik "foto" (unggah foto/berkas dari
+-- aplikasi). Bucket sudah dibuat otomatis; policy ini melengkapinya.
+-- ---------------------------------------------------------------------
+drop policy if exists "foto_publik" on storage.objects;
+create policy "foto_publik" on storage.objects
+  for all to anon, authenticated
+  using (bucket_id = 'foto')
+  with check (bucket_id = 'foto');
