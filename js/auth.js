@@ -299,6 +299,9 @@ var Auth = (function () {
     var salt = makeSalt();
     return hashPassword(AKUN_ADMIN.password, salt).then(function (hash) {
       Store.insert('users', {
+        // ID tetap: mencegah akun superadmin ganda saat data digabung dari
+        // banyak perangkat (tiap instalasi dulu membuat ID acak sendiri).
+        id: 'usr_superadmin',
         nama: 'Ahmad Fauzi',
         username: AKUN_ADMIN.username,
         role: 'pelatih_kepala',
@@ -312,6 +315,97 @@ var Auth = (function () {
       });
       return true;
     });
+  }
+
+  // Gabungkan duplikat akun/atlet yang muncul dari penggabungan data
+  // antar-perangkat (cloud + lokal). Idempoten dan aman:
+  // - users dengan username sama -> sisakan satu (yang dirujuk atlet, lalu
+  //   yang paling lama); referensi athletes.user_id ikut dirapikan.
+  // - atlet dengan id_atlet sama -> sisakan satu (yang akunnya valid, lalu
+  //   yang berstatus Aktif, lalu yang paling lama).
+  // Tidak ada data selain duplikat yang disentuh.
+  function dedupAkun() {
+    var hasil = { users: 0, athletes: 0 };
+    // --- users: satu username = satu akun ---
+    var grup = {};
+    var urut = [];
+    Store.all('users').forEach(function (u) {
+      if (!u) return;
+      var k = normalizeUsername(u.username) || String(u.id);
+      if (!grup[k]) {
+        grup[k] = [];
+        urut.push(k);
+      }
+      grup[k].push(u);
+    });
+    var dipakaiAtlet = {};
+    Store.all('athletes').forEach(function (a) {
+      if (a && a.user_id) dipakaiAtlet[a.user_id] = true;
+    });
+    var gantiUserId = {};
+    urut.forEach(function (k) {
+      var daftar = grup[k];
+      if (daftar.length < 2) return;
+      var pemenang = daftar[0];
+      daftar.forEach(function (u) {
+        var lebihBaik =
+          (dipakaiAtlet[u.id] && !dipakaiAtlet[pemenang.id]) ||
+          (dipakaiAtlet[u.id] === dipakaiAtlet[pemenang.id] &&
+            String(u.dibuat_pada || '') < String(pemenang.dibuat_pada || ''));
+        if (lebihBaik) pemenang = u;
+      });
+      daftar.forEach(function (u) {
+        if (u.id === pemenang.id) return;
+        gantiUserId[u.id] = pemenang.id;
+        Store.remove('users', u.id);
+        hasil.users++;
+      });
+    });
+    if (Object.keys(gantiUserId).length) {
+      Store.all('athletes').forEach(function (a) {
+        if (a && a.user_id && gantiUserId[a.user_id]) {
+          Store.update('athletes', a.id, { user_id: gantiUserId[a.user_id] });
+        }
+      });
+    }
+    // --- atlet: satu id_atlet = satu record ---
+    var grupA = {};
+    var urutA = [];
+    Store.all('athletes').forEach(function (a) {
+      if (!a || !a.id_atlet) return;
+      var k = String(a.id_atlet);
+      if (!grupA[k]) {
+        grupA[k] = [];
+        urutA.push(k);
+      }
+      grupA[k].push(a);
+    });
+    var userAda = {};
+    Store.all('users').forEach(function (u) {
+      if (u) userAda[u.id] = true;
+    });
+    urutA.forEach(function (k) {
+      var daftar = grupA[k];
+      if (daftar.length < 2) return;
+      function skor(a) {
+        return (a.user_id && userAda[a.user_id] ? 4 : 0) +
+          ((a.status || 'aktif') === 'aktif' ? 2 : 0);
+      }
+      var pemenang = daftar[0];
+      daftar.forEach(function (a) {
+        var s1 = skor(a);
+        var s2 = skor(pemenang);
+        if (s1 > s2 || (s1 === s2 && String(a.dibuat_pada || '') < String(pemenang.dibuat_pada || ''))) {
+          pemenang = a;
+        }
+      });
+      daftar.forEach(function (a) {
+        if (a.id === pemenang.id) return;
+        Store.remove('athletes', a.id);
+        hasil.athletes++;
+      });
+    });
+    return hasil;
   }
 
   // Akun contoh dari versi sebelumnya. Dipakai HANYA untuk verifikasi saat
@@ -336,7 +430,32 @@ var Auth = (function () {
       });
       if (u) kandidat.push({ def: d, user: u });
     });
+
+    // Sisa data contoh yang akunnya sudah tidak ada (yatim): record atlet
+    // bernama akun contoh tetapi user_id-nya tidak lagi menunjuk user mana
+    // pun. Data asli selalu punya akun login sehingga tidak tersentuh.
+    function hapusYatimContoh() {
+      var namaContoh = {};
+      DATA_CONTOH.forEach(function (d) {
+        namaContoh[d.nama] = true;
+      });
+      var userAda = {};
+      Store.all('users').forEach(function (u) {
+        if (u) userAda[u.id] = true;
+      });
+      var yatim = [];
+      Store.all('athletes').forEach(function (a) {
+        if (!a) return;
+        if (namaContoh[String(a.nama || '').trim()] && (!a.user_id || !userAda[a.user_id])) {
+          if (a.id_atlet) yatim.push(a.id_atlet);
+        }
+      });
+      if (yatim.length) hapusDataAtlet(yatim);
+      return yatim.length;
+    }
+
     if (!kandidat.length) {
+      hapusYatimContoh();
       bersihkanPenandaContoh();
       return Promise.resolve(0);
     }
@@ -355,33 +474,13 @@ var Auth = (function () {
         }).forEach(function (a) {
           if (a.id_atlet) idAtlet[a.id_atlet] = true;
         });
-        var milikContoh = function (v) {
-          return !!v && !!idAtlet[v];
-        };
         Store.removeWhere('attendance', function (r) {
-          return userIds.indexOf(r.id_pengguna) !== -1 || milikContoh(r.id_atlet);
-        });
-        Store.removeWhere('logbook_entries', function (e) {
-          return milikContoh(e.id_atlet);
-        });
-        Store.removeWhere('physical_tests', function (t) {
-          return milikContoh(t.id_atlet);
-        });
-        Store.removeWhere('matches', function (m) {
-          return milikContoh(m.id_atlet) || milikContoh(m.id_atlet_2);
-        });
-        Store.removeWhere('monitoring', function (m) {
-          return milikContoh(m.idAtlet);
-        });
-        Store.removeWhere('pembayaran', function (p) {
-          return milikContoh(p.id_atlet);
+          return userIds.indexOf(r.id_pengguna) !== -1;
         });
         Store.removeWhere('absensi_asisten', function (r) {
           return userIds.indexOf(r.id_asisten) !== -1;
         });
-        Store.removeWhere('athletes', function (a) {
-          return userIds.indexOf(a.user_id) !== -1;
-        });
+        hapusDataAtlet(Object.keys(idAtlet));
         Store.removeWhere('users', function (u) {
           return userIds.indexOf(u.id) !== -1;
         });
@@ -389,8 +488,38 @@ var Auth = (function () {
           Store.resetSeq('atlet', 0);
         }
       }
+      hapusYatimContoh();
       bersihkanPenandaContoh();
       return userIds.length;
+    });
+  }
+
+  // Hapus record atlet beserta seluruh turunannya (kehadiran, logbook, tes,
+  // pertandingan, monitoring, pembayaran) berdasarkan daftar id_atlet.
+  function hapusDataAtlet(daftarIdAtlet) {
+    var milik = function (v) {
+      return !!v && daftarIdAtlet.indexOf(v) !== -1;
+    };
+    Store.removeWhere('attendance', function (r) {
+      return milik(r.id_atlet);
+    });
+    Store.removeWhere('logbook_entries', function (e) {
+      return milik(e.id_atlet);
+    });
+    Store.removeWhere('physical_tests', function (t) {
+      return milik(t.id_atlet);
+    });
+    Store.removeWhere('matches', function (m) {
+      return milik(m.id_atlet) || milik(m.id_atlet_2);
+    });
+    Store.removeWhere('monitoring', function (m) {
+      return milik(m.idAtlet);
+    });
+    Store.removeWhere('pembayaran', function (p) {
+      return milik(p.id_atlet);
+    });
+    Store.removeWhere('athletes', function (a) {
+      return milik(a.id_atlet);
     });
   }
 
@@ -420,6 +549,7 @@ var Auth = (function () {
     registerAthlete: registerAthlete,
     registerAsisten: registerAsisten,
     migrasiAkunAdmin: migrasiAkunAdmin,
+    dedupAkun: dedupAkun,
     hapusDataContoh: hapusDataContoh,
     seed: seed
   };

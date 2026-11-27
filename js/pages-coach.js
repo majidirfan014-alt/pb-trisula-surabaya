@@ -2716,6 +2716,27 @@ var PagesCoach = (function () {
     app.subscribe('users', refresh);
   }
 
+  // ---- Aktivitas terbaru: daftar perubahan jadwal atlet (notifikasi) ----
+  // Dipakai kartu Beranda, halaman "Aktivitas & Notifikasi", dan modal lonceng.
+  function htmlAktivitas(rows, tanpaBatas) {
+    if (typeof Jadwal === 'undefined' || !Jadwal) return '';
+    if (!rows.length) return UI.emptyState('Belum ada aktivitas.', 'info');
+    return '<div class="list-rows">' + rows.map(function (r) {
+      return '<div class="list-row' + (r.dibaca ? '' : ' aktivitas-belum') + '">' +
+        UI.avatar({ nama: r.nama_atlet || '?' }, 38) +
+        '<div class="grow"><b>' + Utils.esc(Jadwal.labelRiwayatJadwal(r)) + '</b>' +
+        '<span>Sebelum: ' + Utils.esc(Jadwal.labelDaftarSesi(r.dari)) + '</span>' +
+        '<div class="small muted">Sesudah: ' + Utils.esc(Jadwal.labelDaftarSesi(r.ke)) + '</div>' +
+        '<div class="small muted">' + Utils.esc(r.pada ? Utils.fmtDateTime(r.pada) : '-') +
+        ' · oleh ' + Utils.esc(r.oleh || '-') + '</div></div>' +
+        UI.badge(r.peran || '-', r.peran === 'Atlet' ? 'primary' : 'warn') +
+        (r.dibaca ? '' : '<button type="button" class="btn btn-sm btn-ghost" data-baca="' +
+          Utils.esc((r.id_atlet || '') + ':' + (r.id || '')) + '">Tandai dibaca</button>') +
+        '</div>';
+    }).join('') + '</div>' +
+      (tanpaBatas ? '' : '');
+  }
+
   function home(root, user, app) {
     var aksiBeranda =
       (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.bukaKelola
@@ -2835,25 +2856,6 @@ var PagesCoach = (function () {
     }
 
     // ---- Aktivitas terbaru: perubahan jadwal atlet (notifikasi) ----
-    function htmlAktivitas(rows, tanpaBatas) {
-      if (typeof Jadwal === 'undefined' || !Jadwal) return '';
-      if (!rows.length) return UI.emptyState('Belum ada aktivitas.', 'info');
-      return '<div class="list-rows">' + rows.map(function (r) {
-        return '<div class="list-row' + (r.dibaca ? '' : ' aktivitas-belum') + '">' +
-          UI.avatar({ nama: r.nama_atlet || '?' }, 38) +
-          '<div class="grow"><b>' + Utils.esc(Jadwal.labelRiwayatJadwal(r)) + '</b>' +
-          '<span>Sebelum: ' + Utils.esc(Jadwal.labelDaftarSesi(r.dari)) + '</span>' +
-          '<div class="small muted">Sesudah: ' + Utils.esc(Jadwal.labelDaftarSesi(r.ke)) + '</div>' +
-          '<div class="small muted">' + Utils.esc(r.pada ? Utils.fmtDateTime(r.pada) : '-') +
-          ' · oleh ' + Utils.esc(r.oleh || '-') + '</div></div>' +
-          UI.badge(r.peran || '-', r.peran === 'Atlet' ? 'primary' : 'warn') +
-          (r.dibaca ? '' : '<button type="button" class="btn btn-sm btn-ghost" data-baca="' +
-            Utils.esc((r.id_atlet || '') + ':' + (r.id || '')) + '">Tandai dibaca</button>') +
-          '</div>';
-      }).join('') + '</div>' +
-        (tanpaBatas ? '' : '');
-    }
-
     function renderAktivitas() {
       if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.riwayatSemua) return;
       var host = page.querySelector('#aktivitas-isi');
@@ -3245,6 +3247,177 @@ var PagesCoach = (function () {
     app.subscribe('menu_config', renderList);
   }
 
+  /* ---------- Menu: Kelola Jadwal & Kuota (halaman penuh) ---------- */
+  function kelolaJadwalPage(root, user, app) {
+    root.innerHTML =
+      '<div class="page">' +
+      UI.pageHeader('Kelola Jadwal & Kuota', 'Atur sesi latihan, kuota atlet, dan lokasi latihan.') +
+      '<div class="card"><div id="kj-host"></div></div>' +
+      '</div>';
+    var host = root.querySelector('#kj-host');
+    if (host && typeof Jadwal !== 'undefined' && Jadwal && Jadwal.kelolaJadwal) {
+      Jadwal.kelolaJadwal(host);
+    }
+  }
+
+  /* ---------- Menu: Aktivitas & Notifikasi ---------- */
+  function aktivitasNotifikasi(root, user, app) {
+    root.innerHTML =
+      '<div class="page">' +
+      UI.pageHeader('Aktivitas & Notifikasi', 'Perubahan jadwal latihan oleh atlet & superadmin.') +
+      '<div class="card">' +
+      '<div class="flex items-center justify-between flex-wrap gap-1 mb-2">' +
+      '<span class="small muted" id="akt-ringkas"></span>' +
+      '<button type="button" class="btn btn-sm btn-ghost" data-tandai-semua>Tandai semua sudah dibaca</button>' +
+      '</div>' +
+      '<div id="akt-isi"></div>' +
+      '</div></div>';
+    var page = root.querySelector('.page');
+
+    function render() {
+      if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.riwayatSemua) return;
+      var rows = Jadwal.riwayatSemua();
+      var belum = Jadwal.belumDibacaJadwal();
+      var ringkas = page.querySelector('#akt-ringkas');
+      if (ringkas) {
+        ringkas.textContent = rows.length + ' aktivitas · ' +
+          (belum ? belum + ' belum dibaca' : 'semua sudah dibaca');
+      }
+      var host = page.querySelector('#akt-isi');
+      if (host) host.innerHTML = htmlAktivitas(rows, true);
+    }
+
+    render();
+
+    page.addEventListener('click', function (e) {
+      if (!e.target || !e.target.closest) return;
+      var baca = e.target.closest('[data-baca]');
+      if (baca) {
+        var bagian = baca.getAttribute('data-baca').split(':');
+        if (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.tandaiDibacaJadwal) {
+          Jadwal.tandaiDibacaJadwal(bagian[0], bagian.slice(1).join(':'));
+        }
+        render();
+        return;
+      }
+      if (e.target.closest('[data-tandai-semua]')) {
+        if (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.tandaiSemuaDibacaJadwal) {
+          Jadwal.tandaiSemuaDibacaJadwal();
+        }
+        Utils.toast('Semua aktivitas ditandai sudah dibaca.', 'success');
+        render();
+      }
+    });
+
+    app.subscribe('athletes', render);
+  }
+
+  /* ---------- Menu: Riwayat Perubahan Jadwal (semua role) ----------
+     Superadmin & Asisten melihat seluruh atlet (filter atlet/bulan/peran);
+     Atlet hanya melihat riwayatnya sendiri. */
+  function riwayatJadwalPage(root, user, app) {
+    var atletSendiri = null;
+    if (user.role === 'atlet') {
+      atletSendiri = Store.findOne('athletes', function (a) {
+        return a.id_atlet === user.id_atlet || a.user_id === user.id;
+      });
+    }
+    root.innerHTML =
+      '<div class="page">' +
+      UI.pageHeader('Riwayat Perubahan Jadwal', atletSendiri
+        ? 'Riwayat perubahan jadwal latihan Anda.'
+        : 'Riwayat perubahan jadwal latihan seluruh atlet.') +
+      '<div class="card">' +
+      (atletSendiri ? '' :
+        '<div class="filter-bar">' +
+        '<select class="input" id="rj-atlet" style="max-width:240px" aria-label="Filter atlet"><option value="">Semua atlet</option></select>' +
+        '<select class="input" id="rj-bulan" style="max-width:200px" aria-label="Filter bulan"><option value="">Semua bulan</option></select>' +
+        '<select class="input" id="rj-peran" style="max-width:180px" aria-label="Filter peran">' +
+        '<option value="">Semua peran</option>' +
+        '<option value="Atlet">Atlet</option>' +
+        '<option value="Superadmin">Superadmin</option>' +
+        '<option value="Asisten Pelatih">Asisten Pelatih</option>' +
+        '</select>' +
+        '</div>') +
+      '<div id="rj-list"></div>' +
+      '</div></div>';
+    var page = root.querySelector('.page');
+
+    function isiFilter() {
+      if (atletSendiri) return;
+      var selAtlet = page.querySelector('#rj-atlet');
+      var selBulan = page.querySelector('#rj-bulan');
+      if (!selAtlet || !selBulan || typeof Jadwal === 'undefined' || !Jadwal) return;
+      var curA = selAtlet.value;
+      var curB = selBulan.value;
+      var nama = {};
+      var bulan = {};
+      Jadwal.riwayatSemua().forEach(function (r) {
+        if (r.id_atlet) nama[r.id_atlet] = r.nama_atlet || r.id_atlet;
+        if (r.pada) bulan[String(r.pada).slice(0, 7)] = true;
+      });
+      selAtlet.innerHTML = '<option value="">Semua atlet</option>' +
+        Object.keys(nama).sort().map(function (id) {
+          return '<option value="' + Utils.esc(id) + '">' + Utils.esc(nama[id]) + ' (' + Utils.esc(id) + ')</option>';
+        }).join('');
+      selBulan.innerHTML = '<option value="">Semua bulan</option>' +
+        Object.keys(bulan).sort().reverse().map(function (m) {
+          return '<option value="' + Utils.esc(m) + '">' + Utils.esc(Utils.fmtDate(m + '-01', true)) + '</option>';
+        }).join('');
+      selAtlet.value = curA;
+      selBulan.value = curB;
+    }
+
+    function chipRiwayat(ids, kelas) {
+      return (ids || []).map(function (id) {
+        var s = (typeof Jadwal !== 'undefined' && Jadwal) ? Jadwal.byId(id) : null;
+        return '<span class="' + kelas + '">' + Utils.esc(s ? Jadwal.labelPendek(s) : id) + '</span>';
+      }).join(' ');
+    }
+
+    function render() {
+      if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.riwayatSemua) return;
+      isiFilter();
+      var fAtlet = atletSendiri
+        ? (atletSendiri.id_atlet || '')
+        : (page.querySelector('#rj-atlet') ? page.querySelector('#rj-atlet').value : '');
+      var fBulan = page.querySelector('#rj-bulan') ? page.querySelector('#rj-bulan').value : '';
+      var fPeran = page.querySelector('#rj-peran') ? page.querySelector('#rj-peran').value : '';
+      var rows = Jadwal.riwayatSemua().filter(function (r) {
+        if (fAtlet && r.id_atlet !== fAtlet) return false;
+        if (fBulan && String(r.pada || '').slice(0, 7) !== fBulan) return false;
+        if (fPeran && (r.peran || '') !== fPeran) return false;
+        return true;
+      });
+      var host = page.querySelector('#rj-list');
+      if (!host) return;
+      if (!rows.length) {
+        host.innerHTML = UI.emptyState('Belum ada perubahan jadwal.', 'info');
+        return;
+      }
+      host.innerHTML = '<div class="list-rows">' + rows.map(function (r) {
+        return '<div class="list-row' + (r.dibaca ? '' : ' aktivitas-belum') + '">' +
+          UI.avatar({ nama: r.nama_atlet || '?' }, 38) +
+          '<div class="grow"><b>' + Utils.esc(r.nama_atlet || r.id_atlet || '-') + '</b>' +
+          '<span>' + Utils.esc(r.pada ? Utils.fmtDateTime(r.pada) : '-') + ' · oleh ' + Utils.esc(r.oleh || '-') + '</span>' +
+          ((r.tambah && r.tambah.length) ? '<div class="small">Ditambah: ' + chipRiwayat(r.tambah, 'js-chip-tambah') + '</div>' : '') +
+          ((r.lepas && r.lepas.length) ? '<div class="small">Dilepas: ' + chipRiwayat(r.lepas, 'js-chip-lepas') + '</div>' : '') +
+          '</div>' + UI.badge(r.peran || '-', r.peran === 'Atlet' ? 'primary' : 'warn') + '</div>';
+      }).join('') + '</div>' +
+        '<p class="small muted mt-2">Menampilkan ' + rows.length + ' perubahan.</p>';
+    }
+
+    render();
+
+    page.addEventListener('change', function (e) {
+      if (e.target && (e.target.id === 'rj-atlet' || e.target.id === 'rj-bulan' || e.target.id === 'rj-peran')) {
+        render();
+      }
+    });
+
+    app.subscribe('athletes', render);
+  }
+
   function register() {
     App.register('daftar-atlet', {
       title: 'Daftar Atlet',
@@ -3281,10 +3454,26 @@ var PagesCoach = (function () {
       subtitle: 'Kelola menu navigasi admin',
       render: setting
     });
+    App.register('kelola-jadwal', {
+      title: 'Kelola Jadwal & Kuota',
+      subtitle: 'Sesi latihan, kuota atlet, dan lokasi',
+      render: kelolaJadwalPage
+    });
+    App.register('aktivitas-notifikasi', {
+      title: 'Aktivitas & Notifikasi',
+      subtitle: 'Perubahan jadwal latihan terbaru',
+      render: aktivitasNotifikasi
+    });
+    App.register('riwayat-jadwal', {
+      title: 'Riwayat Perubahan Jadwal',
+      subtitle: 'Riwayat perubahan jadwal latihan atlet',
+      render: riwayatJadwalPage
+    });
   }
 
   return {
     register: register,
-    home: home
+    home: home,
+    htmlAktivitas: htmlAktivitas
   };
 })();

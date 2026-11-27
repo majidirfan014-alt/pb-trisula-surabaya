@@ -26,12 +26,15 @@ var App = (function () {
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
       { id: 'absensi', label: 'Absensi Kehadiran', short: 'Absensi', icon: 'calendar', bottom: true },
       { id: 'logbook-harian', label: 'Logbook Harian', short: 'Logbook', icon: 'clipboard', bottom: true },
+      { id: 'riwayat-jadwal', label: 'Riwayat Perubahan Jadwal', short: 'Riwayat Jadwal', icon: 'clipboard', bottom: false },
       { id: 'input-pertandingan', label: 'Input Pertandingan', short: 'Pertandingan', icon: 'trophy', bottom: true },
       { id: 'profil-asisten', label: 'Profil Saya', short: 'Profil', icon: 'user', bottom: true }
     ],
     atlet: [
       { id: 'beranda', label: 'Perkembangan', short: 'Perkembangan', icon: 'chart', bottom: true },
+      { id: 'jadwal-saya', label: 'Jadwal Latihan', short: 'Jadwal', icon: 'calendar', bottom: false },
       { id: 'kehadiran-saya', label: 'Kehadiran Saya', short: 'Hadir', icon: 'calendar', bottom: true },
+      { id: 'riwayat-jadwal', label: 'Riwayat Perubahan Jadwal', short: 'Riwayat Jadwal', icon: 'clipboard', bottom: false },
       { id: 'monitoring-saya', label: 'Monitoring', short: 'Monitoring', icon: 'chart', bottom: true },
       { id: 'tes-saya', label: 'Hasil Tes Kondisi Fisik', short: 'Tes Fisik', icon: 'activity', bottom: true },
       { id: 'hasil-pertandingan', label: 'Hasil Pertandingan', short: 'Pertandingan', icon: 'trophy', bottom: true },
@@ -50,7 +53,38 @@ var App = (function () {
 
   // Menu role Pelatih Kepala dapat diubah lewat menu Setting (koleksi menu_config).
   // Bila belum pernah diatur, memakai susunan default dari CONFIG.MENU_ADMIN_DEFAULT.
+  // Sekali jalan: sisipkan menu default yang belum ada (mis. menu baru hasil
+  // pembaruan aplikasi) tanpa mengaktifkan ulang / menambahkan kembali menu
+  // yang sudah diubah atau dihapus pengguna.
+  function migrasiMenuConfig() {
+    try {
+      if (localStorage.getItem(CONFIG.PREFIX + 'menu_config_v5')) return;
+      var simpan = Store.all('menu_config');
+      if (simpan.length) {
+        var ada = {};
+        simpan.forEach(function (m) {
+          if (m) ada[m.id] = true;
+        });
+        (CONFIG.MENU_ADMIN_DEFAULT || []).forEach(function (d) {
+          if (ada[d.id]) return;
+          Store.insert('menu_config', {
+            id: d.id,
+            label: d.label,
+            short: d.short || d.label,
+            icon: d.icon || 'info',
+            urutan: d.urutan,
+            aktif: d.aktif !== false,
+            bottom: !!d.bottom,
+            kunci: !!d.kunci
+          });
+        });
+      }
+      localStorage.setItem(CONFIG.PREFIX + 'menu_config_v5', '1');
+    } catch (e) {}
+  }
+
   function menuConfig() {
+    migrasiMenuConfig();
     var simpan = Store.all('menu_config');
     if (!simpan.length) {
       return (CONFIG.MENU_ADMIN_DEFAULT || []).filter(function (m) {

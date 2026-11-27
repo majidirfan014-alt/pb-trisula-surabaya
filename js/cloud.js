@@ -484,7 +484,7 @@ var Cloud = (function () {
 
   function koleksiMuat(nama) {
     return muatSdk().then(function (ok) {
-      if (!ok) return [];
+      if (!ok) return null;
       return window.firebase.firestore().collection(nama).get().then(function (snap) {
         var out = [];
         snap.forEach(function (d) {
@@ -494,7 +494,9 @@ var Cloud = (function () {
         });
         return out;
       }, function () {
-        return [];
+        // Gagal muat (jaringan/dsb): jangan dianggap koleksi kosong,
+        // karena bisa memicu unggah yang menghapus data cloud.
+        return null;
       });
     });
   }
@@ -546,11 +548,47 @@ var Cloud = (function () {
   // jadwal_sesi & lokasi_latihan ikut tersinkron agar perubahan master oleh
   // Superadmin dan jadwal atlet terlihat sama di semua perangkat.
   var KOLEKSI_SINKRON = ['users', 'athletes', 'matches', 'logbook_entries', 'jadwal_sesi', 'lokasi_latihan'];
+  // Push ditahan sampai pull awal selesai agar penggabungan data cloud+lokal
+  // tidak pernah menghapus dokumen cloud yang belum sempat dimuat.
+  var pullSelesai = false;
+  var pushTertunda = {};
 
   function muatDariCloud() {
+    var sisaPull = KOLEKSI_SINKRON.length;
+    function selesaiSatu() {
+      sisaPull--;
+      if (sisaPull > 0) return;
+      // Gabungkan duplikat akun/atlet hasil merge antar-perangkat, lalu
+      // perbarui cloud agar duplikat ikut hilang di semua perangkat.
+      if (typeof Auth !== 'undefined' && Auth && typeof Auth.dedupAkun === 'function') {
+        try {
+          var d = Auth.dedupAkun();
+          if (d && d.users) pushTertunda.users = true;
+          if (d && d.athletes) pushTertunda.athletes = true;
+        } catch (e) {}
+      }
+      pullSelesai = true;
+      Object.keys(pushTertunda).forEach(function (n) {
+        delete pushTertunda[n];
+        try { koleksiTulis(n, Store.all(n)); } catch (e) {}
+      });
+    }
     KOLEKSI_SINKRON.forEach(function (nama) {
       koleksiMuat(nama).then(function (rows) {
-        if (!rows || !rows.length) return;
+        if (rows === null) {
+          selesaiSatu();
+          return;
+        }
+        if (!rows.length) {
+          // Koleksi cloud masih kosong: unggah data lokal sekali agar sinkron
+          // lintas perangkat langsung berfungsi (bukan menunggu perubahan).
+          try {
+            var lokalAwal = (typeof Store !== 'undefined' && Store) ? Store.all(nama) : [];
+            if (lokalAwal.length) koleksiTulis(nama, lokalAwal);
+          } catch (e) {}
+          selesaiSatu();
+          return;
+        }
         // Tulis lewat Store agar pendengar (renderSummary landing page,
         // tabel dashboard, dst.) ikut diperbarui — bukan localStorage polos.
         try {
@@ -574,6 +612,7 @@ var Cloud = (function () {
           } catch (e) {}
         }
         if (typeof App !== 'undefined' && App && typeof App.render === 'function') App.render();
+        selesaiSatu();
       });
     });
     koleksiMuat('landing').then(function (rows) {
@@ -607,6 +646,11 @@ var Cloud = (function () {
     muatDariCloud();
     KOLEKSI_SINKRON.forEach(function (nama) {
       Store.subscribe(nama, debounce(function () {
+        if (!pullSelesai) {
+          // Tahan push sampai pull awal selesai (anti-hapus data cloud).
+          pushTertunda[nama] = true;
+          return;
+        }
         koleksiTulis(nama, Store.all(nama));
       }, 900));
     });

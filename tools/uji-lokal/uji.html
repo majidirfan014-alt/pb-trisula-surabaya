@@ -513,6 +513,56 @@
       // Absensi asisten mengikuti jadwal terbaru (peserta sesi = sumber sama)
       assert('Sinkron asisten: peserta sesi SCPP Rab memuat atlet dengan jadwal terbaru',
         Jadwal.peserta('ses_sc_rab').some(function (x) { return x.id_atlet === 'TRS901'; }));
+
+      // --- Menu baru Superadmin: Kelola Jadwal, Aktivitas, Riwayat ---
+      assert('Menu sidebar Superadmin memuat menu baru',
+        !!document.querySelector('[data-nav="kelola-jadwal"]') &&
+        !!document.querySelector('[data-nav="aktivitas-notifikasi"]') &&
+        !!document.querySelector('[data-nav="riwayat-jadwal"]'));
+      await bukaHalaman('#/kelola-jadwal');
+      assert('Menu "Kelola Jadwal & Kuota": halaman terbuka dengan tabel sesi',
+        document.querySelector('#page-content').textContent.indexOf('Kelola Jadwal & Kuota') !== -1 &&
+        !!document.querySelector('#kj-host table'));
+      await bukaHalaman('#/aktivitas-notifikasi');
+      assert('Menu "Aktivitas & Notifikasi": daftar aktivitas + tombol tandai dibaca',
+        document.querySelector('#page-content').textContent.indexOf('Aktivitas & Notifikasi') !== -1 &&
+        document.querySelector('#page-content').textContent.indexOf('mengubah jadwal') !== -1 &&
+        !!document.querySelector('[data-tandai-semua]'));
+      await bukaHalaman('#/riwayat-jadwal');
+      assert('Menu "Riwayat Perubahan Jadwal": filter atlet/bulan/peran tersedia',
+        !!document.querySelector('#rj-atlet') && !!document.querySelector('#rj-bulan') &&
+        !!document.querySelector('#rj-peran'));
+      assert('Riwayat: daftar memuat perubahan dengan Ditambah/Dilepas',
+        document.querySelector('#rj-list').textContent.indexOf('Ditambah') !== -1 &&
+        document.querySelector('#rj-list').textContent.indexOf('Dilepas') !== -1);
+      isiNilai(document.querySelector('#rj-peran'), 'Superadmin');
+      await tunda(80);
+      assert('Riwayat: filter peran "Superadmin" menyaring hasil',
+        document.querySelector('#rj-list').textContent.indexOf('Atlet Beta') !== -1 &&
+        document.querySelector('#rj-list').textContent.indexOf('Atlet Alpha') === -1 &&
+        document.querySelector('#rj-list').textContent.indexOf('Menampilkan 1 perubahan') !== -1,
+        document.querySelector('#rj-list').textContent.slice(0, 100));
+
+      // --- Dedup akun/atlet (anti duplikat lintas perangkat) ---
+      Store.insert('users', {
+        nama: 'Ahmad Fauzi', username: 'superadmin', role: 'pelatih_kepala',
+        password_hash: 'x', password_salt: 'y', status: 'aktif', dibuat_pada: '2030-01-01T00:00:00Z'
+      });
+      var hasilDedup = Auth.dedupAkun();
+      assert('Dedup akun: user dengan username sama digabung jadi satu',
+        hasilDedup.users >= 1 &&
+        Store.where('users', function (u) { return u.username === 'superadmin'; }).length === 1,
+        'digabung=' + hasilDedup.users);
+      Store.insert('athletes', {
+        id_atlet: 'TRS901', nama: 'Atlet Alpha Salinan', user_id: 'tidak-ada',
+        status: 'nonaktif', dibuat_pada: '2030-01-01T00:00:00Z', jadwal_sesi: []
+      });
+      var hasilDedup2 = Auth.dedupAkun();
+      assert('Dedup atlet: id_atlet sama digabung (akun valid menang)',
+        hasilDedup2.athletes >= 1 &&
+        Store.where('athletes', function (a) { return a.id_atlet === 'TRS901'; }).length === 1 &&
+        UI.athleteById('TRS901').nama === 'Atlet Alpha',
+        'digabung=' + hasilDedup2.athletes);
     }
 
     /* ==================== UJI ATLET: Jadwal Latihan Saya ==================== */
@@ -712,6 +762,20 @@
       assert('Atlet Cuti: pesan "Hubungi pelatih untuk mengubah jadwal" tampil',
         kartuCuti.textContent.indexOf('Hubungi pelatih untuk mengubah jadwal') !== -1);
       Shared.catatPerubahanStatus(UI.athleteById('TRS910'), 'aktif', 'Uji');
+
+      // --- Menu baru Atlet: "Jadwal Latihan" & "Riwayat Perubahan Jadwal" ---
+      assert('Menu sidebar Atlet memuat "Jadwal Latihan" & "Riwayat Perubahan Jadwal"',
+        !!document.querySelector('[data-nav="jadwal-saya"]') && !!document.querySelector('[data-nav="riwayat-jadwal"]'));
+      await bukaHalaman('#/jadwal-saya');
+      assert('Menu "Jadwal Latihan" (Atlet): kartu jadwal + riwayat tampil',
+        !!document.getElementById('js-kartu') && !!document.getElementById('js-riwayat-kartu') &&
+        document.querySelector('#page-content').textContent.indexOf('Jadwal Latihan Saya') !== -1);
+      await bukaHalaman('#/riwayat-jadwal');
+      var rjAtlet = document.querySelector('#page-content');
+      assert('Menu "Riwayat Perubahan Jadwal" (Atlet): hanya riwayat sendiri, tanpa filter atlet',
+        !!rjAtlet && !document.querySelector('#rj-atlet') &&
+        rjAtlet.textContent.indexOf('Riwayat Perubahan Jadwal') !== -1 &&
+        rjAtlet.textContent.indexOf('Atlet Uji') !== -1);
     }
 
     /* ==================== UJI ASISTEN ==================== */
@@ -873,6 +937,14 @@
         assert('Layout desktop (' + lebar + 'px): tiga chip sejajar satu baris',
           barisPertama === 3, 'per baris=' + barisPertama);
       }
+
+      // --- Menu Riwayat Perubahan Jadwal untuk Asisten ---
+      assert('Menu sidebar Asisten memuat "Riwayat Perubahan Jadwal"',
+        !!document.querySelector('[data-nav="riwayat-jadwal"]'));
+      await bukaHalaman('#/riwayat-jadwal');
+      assert('Asisten: halaman Riwayat Perubahan Jadwal terbuka (filter lengkap)',
+        document.querySelector('#page-content').textContent.indexOf('Riwayat Perubahan Jadwal') !== -1 &&
+        !!document.querySelector('#rj-atlet'));
     }
 
     function tutup() {

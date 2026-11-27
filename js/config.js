@@ -105,14 +105,19 @@ var CONFIG = {
   // Daftar ikon yang bisa dipilih untuk menu admin
   ICON_MENU: ['home', 'users', 'calendar', 'activity', 'clipboard', 'trophy', 'chart',
     'target', 'settings', 'user', 'star', 'eye', 'info', 'alert', 'save', 'refresh',
-    'search', 'menu', 'check', 'x', 'logout', 'edit', 'trash', 'plus', 'close', 'arrowLeft'],
+    'search', 'menu', 'check', 'x', 'logout', 'edit', 'trash', 'plus', 'close', 'arrowLeft', 'bell'],
   // Susunan menu default role Pelatih Kepala / Admin.
   // Disalin ke koleksi "menu_config" saat pertama kali dipakai, lalu bisa
   // diubah dari menu Setting (nama, ikon, urutan, tampil/sembunyi, hapus).
+  // urutan pecahan menyisipkan menu baru di antara menu lama tanpa merombak
+  // nomor yang sudah tersimpan.
   MENU_ADMIN_DEFAULT: [
     { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true, urutan: 1, aktif: true },
+    { id: 'aktivitas-notifikasi', label: 'Aktivitas & Notifikasi', short: 'Aktivitas', icon: 'bell', bottom: false, urutan: 1.5, aktif: true },
     { id: 'daftar-atlet', label: 'Daftar Atlet', short: 'Atlet', icon: 'users', bottom: false, urutan: 2, aktif: true },
+    { id: 'kelola-jadwal', label: 'Kelola Jadwal & Kuota', short: 'Kelola Jadwal', icon: 'calendar', bottom: false, urutan: 2.5, aktif: true },
     { id: 'kehadiran', label: 'Kehadiran', short: 'Kehadiran', icon: 'calendar', bottom: true, urutan: 3, aktif: true },
+    { id: 'riwayat-jadwal', label: 'Riwayat Perubahan Jadwal', short: 'Riwayat Jadwal', icon: 'clipboard', bottom: false, urutan: 3.5, aktif: true },
     { id: 'tes-fisik', label: 'Tes Fisik', short: 'Tes Fisik', icon: 'activity', bottom: false, urutan: 4, aktif: true },
     { id: 'logbook', label: 'Logbook', short: 'Logbook', icon: 'clipboard', bottom: true, urutan: 5, aktif: true },
     { id: 'monitoring', label: 'Monitoring', short: 'Monitoring', icon: 'chart', bottom: true, urutan: 6, aktif: true },

@@ -937,6 +937,44 @@ var PagesAthlete = (function () {
       isi + '</details></div>';
   }
 
+  // Menu "Jadwal Latihan" (role Atlet): kartu jadwal, ubah jadwal, riwayat
+  // perubahan — sumber data sama dengan Kehadiran Saya & Profil.
+  function jadwalSaya(root, user, app) {
+    var athlete = myAthlete(user);
+    if (!athlete) {
+      root.innerHTML = '<div class="page">' + UI.emptyState('Data atlet tidak ditemukan.', 'alert') + '</div>';
+      return;
+    }
+
+    root.innerHTML =
+      '<div class="page">' +
+      UI.pageHeader('Jadwal Latihan', 'Pilih dan lihat jadwal latihan Anda.') +
+      '<div id="js-tampilan"></div>' +
+      '</div>';
+
+    var page = root.querySelector('.page');
+
+    function renderJadwal() {
+      var host = page.querySelector('#js-tampilan');
+      if (!host) return;
+      var a = myAthlete(user) || athlete;
+      host.innerHTML = kartuJadwalSayaHtml(a) + riwayatJadwalSayaHtml(a);
+    }
+
+    renderJadwal();
+
+    page.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('[data-js-ubah]')) {
+        if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.bukaUbahSaya) return;
+        var a = myAthlete(user) || athlete;
+        Jadwal.bukaUbahSaya(a, { onSelesai: renderJadwal });
+      }
+    });
+
+    app.subscribe('athletes', renderJadwal);
+    app.subscribe('jadwal_sesi', renderJadwal);
+  }
+
   // Kehadiran milik atlet yang sedang login (read-only).
   // Data diinput asisten pelatih / pelatih kepala, tampil otomatis di sini.
   function kehadiranSaya(root, user, app) {
@@ -1084,6 +1122,11 @@ var PagesAthlete = (function () {
       title: 'Hasil Tes Kondisi Fisik',
       subtitle: 'Perbandingan hasil tes antar periode',
       render: tesSaya
+    });
+    App.register('jadwal-saya', {
+      title: 'Jadwal Latihan',
+      subtitle: 'Jadwal latihan & riwayat perubahan Anda',
+      render: jadwalSaya
     });
     App.register('kehadiran-saya', {
       title: 'Kehadiran Saya',

@@ -229,7 +229,14 @@ var Store = (function () {
   // Migrasi otomatis data lama (mis. akun admin -> superadmin) yang aman
   // dijalankan berulang setiap kali penyimpanan diinisialisasi.
   function migrasiAkun() {
-    if (typeof Auth === 'undefined' || !Auth || typeof Auth.migrasiAkunAdmin !== 'function') {
+    if (typeof Auth === 'undefined' || !Auth) {
+      return Promise.resolve();
+    }
+    // Gabungkan duplikat akun/atlet sisa penggabungan data antar-perangkat.
+    try {
+      if (typeof Auth.dedupAkun === 'function') Auth.dedupAkun();
+    } catch (e) {}
+    if (typeof Auth.migrasiAkunAdmin !== 'function') {
       return Promise.resolve();
     }
     try {
