@@ -23,7 +23,8 @@ const FT_API = path.join(process.env.APPDATA || process.env.HOME, 'npm', 'node_m
 
 const KOLEKSI = [
   'users', 'athletes', 'log_parameters', 'test_types', 'attendance',
-  'logbook_entries', 'physical_tests', 'matches', 'monitoring', 'landing'
+  'logbook_entries', 'physical_tests', 'matches', 'monitoring', 'landing',
+  'jadwal_sesi', 'lokasi_latihan'
 ];
 
 function fail(pesan) {

@@ -180,6 +180,8 @@ var PagesCoach = (function () {
         // Kebenaran Usia) tetap dipertahankan — hanya ditimpa bagian yang
         // dikelola form (KK & Akte).
         var dokumenEdit = Object.assign({}, athlete.dokumen || {}, dokumen);
+        var lamaJadwal = (athlete.jadwal_sesi || []).slice();
+        var baruJadwal = jadwalApi ? jadwalApi.getValue() : (athlete.jadwal_sesi || []);
         Store.update('athletes', athlete.id, {
           nama: data.nama,
           tgl_bergabung: data.tgl_bergabung,
@@ -199,8 +201,12 @@ var PagesCoach = (function () {
           no_hp: data.no_hp,
           foto: photoData,
           dokumen: dokumenEdit,
-          jadwal_sesi: jadwalApi ? jadwalApi.getValue() : (athlete.jadwal_sesi || [])
+          jadwal_sesi: baruJadwal
         });
+        // Perubahan jadwal oleh Superadmin ikut dicatat di riwayat atlet.
+        if (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.catatRiwayatJadwal) {
+          Jadwal.catatRiwayatJadwal(athlete, lamaJadwal, baruJadwal, { peran: 'Superadmin' });
+        }
         Store.update('users', athlete.user_id, {
           nama: data.nama,
           no_hp: data.no_hp,
@@ -286,6 +292,27 @@ var PagesCoach = (function () {
     }).join('') + '</div>';
   }
 
+  // Riwayat perubahan jadwal atlet (siapa, kapan, sesi lama & baru,
+  // penanda peran "Atlet" / "Superadmin").
+  function riwayatJadwalHtml(a) {
+    var rows = (a && a.riwayat_jadwal) || [];
+    if (!rows.length) return UI.emptyState('Belum ada perubahan jadwal.', 'info');
+    function chipSesi(ids, kelas) {
+      return (ids || []).map(function (id) {
+        var s = (typeof Jadwal !== 'undefined' && Jadwal) ? Jadwal.byId(id) : null;
+        return '<span class="' + kelas + '">' + Utils.esc(s ? Jadwal.labelPendek(s) : id) + '</span>';
+      }).join(' ');
+    }
+    return '<div class="list-rows">' + rows.map(function (r) {
+      return '<div class="list-row"><div class="grow">' +
+        '<b>' + Utils.esc(r.pada ? Utils.fmtDateTime(r.pada) : '-') + '</b>' +
+        '<span>oleh ' + Utils.esc(r.oleh || '-') + '</span>' +
+        ((r.tambah && r.tambah.length) ? '<div class="small">Ditambah: ' + chipSesi(r.tambah, 'js-chip-tambah') + '</div>' : '') +
+        ((r.lepas && r.lepas.length) ? '<div class="small">Dilepas: ' + chipSesi(r.lepas, 'js-chip-lepas') + '</div>' : '') +
+        '</div>' + UI.badge(r.peran || '-', r.peran === 'Atlet' ? 'primary' : 'warn') + '</div>';
+    }).join('') + '</div>';
+  }
+
   function openAthleteDetail(idAtlet) {
     var a = UI.athleteById(idAtlet);
     if (!a) return;
@@ -333,6 +360,7 @@ var PagesCoach = (function () {
 
       '<h4 class="mt-3">Dokumen Pendaftaran</h4>' + Docs.viewerHtml(a.dokumen || {}) +
       '<h4 class="mt-3">Riwayat Status</h4>' + riwayatStatusHtml(a) +
+      '<h4 class="mt-3">Riwayat Perubahan Jadwal</h4>' + riwayatJadwalHtml(a) +
       '<h4 class="mt-3">Kartu Atlet</h4><div id="m-detail-kartu"></div>';
 
     document.getElementById('modal-host').innerHTML =
@@ -2689,12 +2717,17 @@ var PagesCoach = (function () {
   }
 
   function home(root, user, app) {
+    var aksiBeranda =
+      (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.bukaKelola
+        ? '<button type="button" class="btn btn-sm btn-ghost" data-kelola-jadwal>' + UI.icon('calendar', 18) + ' Kelola Jadwal &amp; Kuota</button>'
+        : '') +
+      (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.riwayatSemua
+        ? '<button type="button" class="btn btn-sm btn-secondary" data-buka-aktivitas id="home-bell">' +
+          UI.icon('bell', 18) + ' Aktivitas<span id="home-bell-badge"></span></button>'
+        : '');
     root.innerHTML =
       '<div class="page">' +
-      UI.pageHeader('Beranda Pelatih Kepala', 'Ringkasan kondisi atlet hari ini.',
-        (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.bukaKelola
-          ? '<button type="button" class="btn btn-sm btn-ghost" data-kelola-jadwal>' + UI.icon('calendar', 18) + ' Kelola Jadwal &amp; Kuota</button>'
-          : '')) +
+      UI.pageHeader('Beranda Pelatih Kepala', 'Ringkasan kondisi atlet hari ini.', aksiBeranda) +
       '<div class="stat-grid" id="home-stats"></div>' +
       '<div class="card mt-2" id="home-kuota">' +
       '<div class="card-title">' + UI.icon('target', 20) + 'Kuota Atlet per Sesi Latihan</div>' +
@@ -2711,6 +2744,10 @@ var PagesCoach = (function () {
       '<div class="grid-2 mt-2">' +
       '<div class="card"><div class="card-title">' + UI.icon('trophy', 20) + 'Pertandingan Terbaru</div><div id="home-matches"></div></div>' +
       '<div class="card"><div class="card-title">' + UI.icon('clipboard', 20) + 'Catatan Latihan Terbaru</div><div id="home-notes"></div></div>' +
+      '</div>' +
+      '<div class="card mt-2" id="home-aktivitas">' +
+      '<div class="card-title">' + UI.icon('bell', 20) + 'Aktivitas Terbaru</div>' +
+      '<div id="aktivitas-isi"></div>' +
       '</div></div>';
 
     var page = root.querySelector('.page');
@@ -2797,8 +2834,94 @@ var PagesCoach = (function () {
       isiHost.innerHTML = tabelKuota(aktif);
     }
 
+    // ---- Aktivitas terbaru: perubahan jadwal atlet (notifikasi) ----
+    function htmlAktivitas(rows, tanpaBatas) {
+      if (typeof Jadwal === 'undefined' || !Jadwal) return '';
+      if (!rows.length) return UI.emptyState('Belum ada aktivitas.', 'info');
+      return '<div class="list-rows">' + rows.map(function (r) {
+        return '<div class="list-row' + (r.dibaca ? '' : ' aktivitas-belum') + '">' +
+          UI.avatar({ nama: r.nama_atlet || '?' }, 38) +
+          '<div class="grow"><b>' + Utils.esc(Jadwal.labelRiwayatJadwal(r)) + '</b>' +
+          '<span>Sebelum: ' + Utils.esc(Jadwal.labelDaftarSesi(r.dari)) + '</span>' +
+          '<div class="small muted">Sesudah: ' + Utils.esc(Jadwal.labelDaftarSesi(r.ke)) + '</div>' +
+          '<div class="small muted">' + Utils.esc(r.pada ? Utils.fmtDateTime(r.pada) : '-') +
+          ' · oleh ' + Utils.esc(r.oleh || '-') + '</div></div>' +
+          UI.badge(r.peran || '-', r.peran === 'Atlet' ? 'primary' : 'warn') +
+          (r.dibaca ? '' : '<button type="button" class="btn btn-sm btn-ghost" data-baca="' +
+            Utils.esc((r.id_atlet || '') + ':' + (r.id || '')) + '">Tandai dibaca</button>') +
+          '</div>';
+      }).join('') + '</div>' +
+        (tanpaBatas ? '' : '');
+    }
+
+    function renderAktivitas() {
+      if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.riwayatSemua) return;
+      var host = page.querySelector('#aktivitas-isi');
+      if (!host) return;
+      var rows = Jadwal.riwayatSemua(8);
+      var belum = Jadwal.belumDibacaJadwal();
+      if (!rows.length) {
+        host.innerHTML = UI.emptyState('Belum ada aktivitas.', 'info');
+      } else {
+        host.innerHTML =
+          '<div class="flex items-center justify-between flex-wrap gap-1 mb-2">' +
+          '<span class="small muted">' + (belum ? belum + ' perubahan belum dibaca' : 'Semua aktivitas sudah dibaca') + '</span>' +
+          (belum ? '<button type="button" class="btn btn-sm btn-ghost" data-tandai-semua>Tandai semua sudah dibaca</button>' : '') +
+          '</div>' + htmlAktivitas(rows) +
+          '<p class="small muted mt-2">Menampilkan ' + rows.length + ' aktivitas terbaru.</p>';
+      }
+      var badgeHost = page.querySelector('#home-bell-badge');
+      if (badgeHost) badgeHost.innerHTML = belum ? ' <span class="nav-badge">' + (belum > 9 ? '9+' : belum) + '</span>' : '';
+    }
+
+    function bukaAktivitas() {
+      if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.riwayatSemua) return;
+      var host = document.getElementById('modal-host');
+      if (!host) return;
+      var ada = document.getElementById('m-aktivitas');
+      if (ada && ada.parentNode) ada.parentNode.removeChild(ada);
+      function isi() {
+        var rows = Jadwal.riwayatSemua();
+        var belum = Jadwal.belumDibacaJadwal();
+        return '<div class="flex items-center justify-between flex-wrap gap-1 mb-2">' +
+          '<span class="small muted">' + (belum ? belum + ' perubahan belum dibaca' : 'Semua aktivitas sudah dibaca') + '</span>' +
+          (belum ? '<button type="button" class="btn btn-sm btn-ghost" data-tandai-semua>Tandai semua sudah dibaca</button>' : '') +
+          '</div>' + htmlAktivitas(rows, true);
+      }
+      host.insertAdjacentHTML('beforeend',
+        UI.modalShell('m-aktivitas', 'Aktivitas Terbaru',
+          UI.backButton({ closeModal: 'm-aktivitas' }) +
+          '<div id="m-aktivitas-isi">' + isi() + '</div>',
+          '<button type="button" class="btn" data-back-close="m-aktivitas">Tutup</button>'));
+      UI.openModal('m-aktivitas');
+      var el = document.getElementById('m-aktivitas');
+      if (!el) return;
+      el.addEventListener('click', function (e) {
+        if (!e.target || !e.target.closest) return;
+        var baca = e.target.closest('[data-baca]');
+        if (baca) {
+          var bagian = baca.getAttribute('data-baca').split(':');
+          if (typeof Jadwal.tandaiDibacaJadwal === 'function') {
+            Jadwal.tandaiDibacaJadwal(bagian[0], bagian.slice(1).join(':'));
+          }
+          var kotak = document.getElementById('m-aktivitas-isi');
+          if (kotak) kotak.innerHTML = isi();
+          renderAktivitas();
+          return;
+        }
+        if (e.target.closest('[data-tandai-semua]')) {
+          if (typeof Jadwal.tandaiSemuaDibacaJadwal === 'function') Jadwal.tandaiSemuaDibacaJadwal();
+          Utils.toast('Semua aktivitas ditandai sudah dibaca.', 'success');
+          var kotak2 = document.getElementById('m-aktivitas-isi');
+          if (kotak2) kotak2.innerHTML = isi();
+          renderAktivitas();
+        }
+      });
+    }
+
     function refresh() {
       renderKuota();
+      renderAktivitas();
       var athletes = Shared.activeAthletes();
       var today = Shared.attendanceSummary(Utils.todayISO());
       var last = Shared.lastMatch();
@@ -2855,6 +2978,27 @@ var PagesCoach = (function () {
     }
 
     page.addEventListener('click', function (e) {
+      if (e.target.closest('[data-buka-aktivitas]')) {
+        bukaAktivitas();
+        return;
+      }
+      var baca = e.target.closest('[data-baca]');
+      if (baca) {
+        var bagian = baca.getAttribute('data-baca').split(':');
+        if (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.tandaiDibacaJadwal) {
+          Jadwal.tandaiDibacaJadwal(bagian[0], bagian.slice(1).join(':'));
+        }
+        renderAktivitas();
+        return;
+      }
+      if (e.target.closest('[data-tandai-semua]')) {
+        if (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.tandaiSemuaDibacaJadwal) {
+          Jadwal.tandaiSemuaDibacaJadwal();
+        }
+        Utils.toast('Semua aktivitas ditandai sudah dibaca.', 'success');
+        renderAktivitas();
+        return;
+      }
       if (e.target.closest('[data-kelola-jadwal]')) {
         if (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.bukaKelola) {
           Jadwal.bukaKelola(renderKuota);

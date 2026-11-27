@@ -25,6 +25,7 @@ var UI = (function () {
     alert: '<path d="M12 3l9 17H3z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
     star: '<path d="M12 3l2.7 5.6 6.3.9-4.5 4.3 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.5l6.3-.9z"/>',
     menu: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>',
+    bell: '<path d="M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6H4c.5-.5 2-2 2-6"/><path d="M10 19a2 2 0 0 0 4 0"/>',
     close: '<path d="M6 6l12 12"/><path d="M18 6 6 18"/>'
   };
 

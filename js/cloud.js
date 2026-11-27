@@ -543,7 +543,9 @@ var Cloud = (function () {
   }
 
   /* ---------- sinkronisasi koleksi yang memuat foto ---------- */
-  var KOLEKSI_SINKRON = ['users', 'athletes', 'matches', 'logbook_entries'];
+  // jadwal_sesi & lokasi_latihan ikut tersinkron agar perubahan master oleh
+  // Superadmin dan jadwal atlet terlihat sama di semua perangkat.
+  var KOLEKSI_SINKRON = ['users', 'athletes', 'matches', 'logbook_entries', 'jadwal_sesi', 'lokasi_latihan'];
 
   function muatDariCloud() {
     KOLEKSI_SINKRON.forEach(function (nama) {

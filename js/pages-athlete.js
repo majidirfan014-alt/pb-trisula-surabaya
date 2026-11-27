@@ -671,6 +671,7 @@ var PagesAthlete = (function () {
     root.innerHTML =
       '<div class="page">' +
       UI.pageHeader('Profil Atlet', 'Biodata dan pengaturan akun Anda.') +
+      '<div id="js-tampilan"></div>' +
       '<div class="grid-2 equal">' +
       '<div class="card">' +
       '<div class="biodata-kepala">' + UI.avatar(athlete, 84) +
@@ -746,6 +747,24 @@ var PagesAthlete = (function () {
         Utils.toast(err.message, 'danger');
       });
     });
+
+    // Jadwal latihan yang sama dengan Kehadiran Saya (satu sumber data).
+    function renderJadwalProfil() {
+      var host = page.querySelector('#js-tampilan');
+      if (!host) return;
+      var a = myAthlete(user) || athlete;
+      host.innerHTML = kartuJadwalSayaHtml(a) + riwayatJadwalSayaHtml(a);
+    }
+    renderJadwalProfil();
+    page.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('[data-js-ubah]')) {
+        if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.bukaUbahSaya) return;
+        var a = myAthlete(user) || athlete;
+        Jadwal.bukaUbahSaya(a, { onSelesai: renderJadwalProfil });
+      }
+    });
+    app.subscribe('athletes', renderJadwalProfil);
+    app.subscribe('jadwal_sesi', renderJadwalProfil);
   }
 
   // Riwayat pembayaran milik atlet yang sedang login (read-only).
@@ -832,6 +851,92 @@ var PagesAthlete = (function () {
     app.subscribe('pembayaran', render);
   }
 
+  /* ======================================================================
+     3a. Kartu "Jadwal Latihan Saya" (dipakai Kehadiran Saya & Profil)
+     ====================================================================== */
+
+  function sesiKartuHtml(s) {
+    var w = (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.warnaLokasi) ? Jadwal.warnaLokasi(s) : 1;
+    var alamat = (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.alamatLokasi) ? Jadwal.alamatLokasi(s) : '';
+    var tglNext = (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.labelTanggalBerikutnya)
+      ? Jadwal.labelTanggalBerikutnya(s) : '-';
+    return '<div class="js-sesi js-warna-' + w + '">' +
+      '<div class="flex items-center justify-between gap-1">' +
+      '<span class="js-lokasi-badge js-warna-' + w + '">' +
+      Utils.esc((typeof Jadwal !== 'undefined' && Jadwal) ? Jadwal.singkatanLokasi(s.lokasi_nama) : (s.lokasi_nama || '-')) +
+      '</span>' +
+      '<span class="js-hari">' + Utils.esc(s.hari || '-') + '</span></div>' +
+      '<div class="js-jam">' + Utils.esc(s.jam || '-') + '</div>' +
+      '<div class="js-lokasi-nama">' + Utils.esc(s.lokasi_nama || '-') + '</div>' +
+      (alamat ? '<div class="js-alamat">' + Utils.esc(alamat) + '</div>' : '') +
+      '<div class="js-tgl-next">Pertemuan berikutnya<br><b>' + Utils.esc(tglNext) + '</b></div>' +
+      '</div>';
+  }
+
+  function kartuJadwalSayaHtml(athlete) {
+    if (typeof Jadwal === 'undefined' || !Jadwal) return '';
+    var list = Jadwal.sesiAtlet(athlete);
+    var bolehUbah = (athlete.status || 'aktif') === 'aktif';
+    var html = '<div class="card mt-2" id="js-kartu">' +
+      '<div class="card-title">' + UI.icon('calendar', 20) + 'Jadwal Latihan Saya</div>';
+    if (!list.length) {
+      html += UI.emptyState('Anda belum memilih jadwal latihan', 'calendar') +
+        '<div class="js-ubah-bar">' +
+        '<button type="button" class="btn" data-js-ubah' + (bolehUbah ? '' : ' disabled') + '>' +
+        UI.icon('plus', 20) + ' Pilih Jadwal</button>' +
+        '</div>' +
+        (bolehUbah ? '' : '<div class="notice warn mt-2">' + UI.icon('alert', 20) +
+          '<div>Hubungi pelatih untuk mengubah jadwal</div></div>');
+    } else {
+      var dekat = Jadwal.sesiTerdekat(list);
+      if (dekat) {
+        html += '<div class="js-next">' +
+          '<div class="js-next-label">' + UI.icon('calendar', 18) + ' Pertemuan berikutnya</div>' +
+          '<div class="js-next-utama">' + Utils.esc(Jadwal.labelTanggalBerikutnya(dekat)) + '</div>' +
+          '<div class="js-next-sub">' + Utils.esc(dekat.jam || '-') + ' · ' + Utils.esc(dekat.lokasi_nama || '-') + '</div>' +
+          '</div>';
+      }
+      html += '<div class="js-sesi-grid">' + list.map(sesiKartuHtml).join('') + '</div>' +
+        '<div class="js-ubah-bar">' +
+        '<button type="button" class="btn" data-js-ubah' + (bolehUbah ? '' : ' disabled') + '>' +
+        UI.icon('edit', 20) + ' Ubah Jadwal</button>' +
+        '</div>' +
+        (bolehUbah ? '' : '<div class="notice warn mt-2">' + UI.icon('alert', 20) +
+          '<div>Hubungi pelatih untuk mengubah jadwal</div></div>');
+    }
+    html += '<p class="small muted mt-2">Perubahan berlaku mulai pertemuan berikutnya. ' +
+      'Kehadiran yang sudah tercatat tidak berubah dan tidak dihapus.</p>' +
+      '</div>';
+    return html;
+  }
+
+  function riwayatJadwalSayaHtml(athlete) {
+    if (typeof Jadwal === 'undefined' || !Jadwal) return '';
+    var rows = (athlete && athlete.riwayat_jadwal) || [];
+    var isi = rows.length
+      ? '<div class="list-rows">' + rows.map(function (r) {
+        var tambah = (r.tambah || []);
+        var lepas = (r.lepas || []);
+        return '<div class="list-row"><div class="grow">' +
+          '<b>' + Utils.esc(r.pada ? Utils.fmtDateTime(r.pada) : '-') + '</b>' +
+          '<span>oleh ' + Utils.esc(r.oleh || '-') + '</span>' +
+          (tambah.length ? '<div class="small">Ditambah: ' + tambah.map(function (id) {
+            var s = (typeof Jadwal !== 'undefined' && Jadwal) ? Jadwal.byId(id) : null;
+            return '<span class="js-chip-tambah">' + Utils.esc(s ? Jadwal.labelPendek(s) : id) + '</span>';
+          }).join(' ') + '</div>' : '') +
+          (lepas.length ? '<div class="small">Dilepas: ' + lepas.map(function (id) {
+            var s = (typeof Jadwal !== 'undefined' && Jadwal) ? Jadwal.byId(id) : null;
+            return '<span class="js-chip-lepas">' + Utils.esc(s ? Jadwal.labelPendek(s) : id) + '</span>';
+          }).join(' ') + '</div>' : '') +
+          '</div>' + UI.badge(r.peran || '-', r.peran === 'Superadmin' ? 'warn' : 'primary') + '</div>';
+      }).join('') + '</div>'
+      : UI.emptyState('Belum ada perubahan jadwal.', 'info');
+    return '<div class="card mt-2" id="js-riwayat-kartu">' +
+      '<details class="js-riwayat"><summary>' + UI.icon('clipboard', 18) +
+      ' Riwayat Perubahan Jadwal' + (rows.length ? ' (' + rows.length + ')' : '') + '</summary>' +
+      isi + '</details></div>';
+  }
+
   // Kehadiran milik atlet yang sedang login (read-only).
   // Data diinput asisten pelatih / pelatih kepala, tampil otomatis di sini.
   function kehadiranSaya(root, user, app) {
@@ -844,6 +949,7 @@ var PagesAthlete = (function () {
     root.innerHTML =
       '<div class="page">' +
       UI.pageHeader('Kehadiran Saya', 'Rekap kehadiran latihan Anda. Data diinput oleh pelatih.') +
+      '<div id="js-tampilan"></div>' +
       '<div class="card">' +
       '<div class="filter-bar">' +
       '<select class="input" id="kh-bulan" style="max-width:220px" aria-label="Filter bulan">' +
@@ -860,6 +966,15 @@ var PagesAthlete = (function () {
       '</div></div>';
 
     var page = root.querySelector('.page');
+
+    // Kartu "Jadwal Latihan Saya" + riwayat perubahan (selalu segar dari
+    // data atlet terbaru sehingga perubahan apa pun langsung tampil).
+    function renderJadwal() {
+      var host = page.querySelector('#js-tampilan');
+      if (!host) return;
+      var a = myAthlete(user) || athlete;
+      host.innerHTML = kartuJadwalSayaHtml(a) + riwayatJadwalSayaHtml(a);
+    }
 
     function labelStatus(s) {
       return s === 'Tidak Hadir' ? 'Alpa' : s;
@@ -941,9 +1056,18 @@ var PagesAthlete = (function () {
 
     fillBulan();
     render();
+    renderJadwal();
 
     page.addEventListener('change', function (e) {
       if (e.target.id === 'kh-bulan' || e.target.id === 'kh-status') render();
+    });
+
+    page.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('[data-js-ubah]')) {
+        if (typeof Jadwal === 'undefined' || !Jadwal || !Jadwal.bukaUbahSaya) return;
+        var a = myAthlete(user) || athlete;
+        Jadwal.bukaUbahSaya(a, { onSelesai: renderJadwal });
+      }
     });
 
     app.subscribe('attendance', function () {
@@ -951,6 +1075,8 @@ var PagesAthlete = (function () {
       render();
     });
     app.subscribe('absensi_asisten', render);
+    app.subscribe('athletes', renderJadwal);
+    app.subscribe('jadwal_sesi', renderJadwal);
   }
 
   function register() {

@@ -264,12 +264,15 @@ var Jadwal = (function () {
     } catch (e) {}
   }
 
-  // Migrasi aman: semua atlet lama diberi field jadwal_sesi (array) bila
-  // belum ada. Tidak ada data yang dihapus.
+  // Migrasi aman: semua atlet lama diberi field jadwal_sesi (array) dan
+  // riwayat_jadwal (array) bila belum ada. Tidak ada data yang dihapus.
   function migrasiAtlet() {
     Store.all('athletes').forEach(function (a) {
-      if (!Array.isArray(a.jadwal_sesi)) {
-        Store.update('athletes', a.id, { jadwal_sesi: [] });
+      var patch = {};
+      if (!Array.isArray(a.jadwal_sesi)) patch.jadwal_sesi = [];
+      if (!Array.isArray(a.riwayat_jadwal)) patch.riwayat_jadwal = [];
+      if (Object.keys(patch).length) {
+        Store.update('athletes', a.id, patch);
       }
     });
     // Buang id sesi yang sudah tidak ada agar tampilan tetap rapi (data
@@ -450,22 +453,257 @@ var Jadwal = (function () {
   }
 
   // Tambah/hapus sesi dari daftar jadwal sebuah atlet (id apa pun statusnya).
-  function setSesiAtlet(a, idSesi, aktif) {
+  // opts.catat === false melewati pencatatan riwayat (mis. untuk migrasi massal).
+  function setSesiAtlet(a, idSesi, aktif, opts) {
     if (!a) return;
     var list = Array.isArray(a.jadwal_sesi) ? a.jadwal_sesi.slice() : [];
     var i = list.indexOf(idSesi);
     if (aktif && i === -1) list.push(idSesi);
     if (!aktif && i !== -1) list.splice(i, 1);
-    Store.update('athletes', a.id, { jadwal_sesi: list });
+    simpanJadwalAtlet(a, list, opts);
   }
 
   // Simpan pilihan jadwal atlet dari form (menimpa daftar sesi atlet).
-  function simpanJadwalAtlet(a, ids) {
+  // Perubahan dicatat ke riwayat_jadwal (siapa, kapan, sesi lama & baru).
+  function simpanJadwalAtlet(a, ids, opts) {
+    opts = opts || {};
     var list = [];
     (ids || []).forEach(function (id) {
       if (id && list.indexOf(id) === -1 && byId(id)) list.push(id);
     });
-    Store.update('athletes', a.id, { jadwal_sesi: list });
+    var lama = Array.isArray(a.jadwal_sesi) ? a.jadwal_sesi.slice() : [];
+    if (lama.join(',') === list.join(',')) return { berubah: false };
+    var patch = { jadwal_sesi: list };
+    if (opts.catat !== false) {
+      var riwayat = susunRiwayatJadwal(a, lama, list, opts);
+      if (riwayat) patch.riwayat_jadwal = riwayat;
+    }
+    Store.update('athletes', a.id, patch);
+    return {
+      berubah: true,
+      tambah: list.filter(function (id) { return lama.indexOf(id) === -1; }),
+      lepas: lama.filter(function (id) { return list.indexOf(id) === -1; })
+    };
+  }
+
+  /* ==================== RIWAYAT PERUBAHAN JADWAL ====================
+     Setiap perubahan jadwal_sesi (oleh atlet maupun superadmin) dicatat
+     pada record atlet (field riwayat_jadwal) sehingga menjadi satu sumber
+     data yang sama untuk Atlet, Superadmin, dan Asisten. */
+
+  function peranPengguna(user) {
+    if (!user) return '-';
+    if (user.role === 'atlet') return 'Atlet';
+    if (user.role === 'pelatih_kepala') return 'Superadmin';
+    return 'Asisten Pelatih';
+  }
+
+  function bedaJadwal(lamaIds, baruIds) {
+    var lama = [], baru = [];
+    (lamaIds || []).forEach(function (id) { if (id && lama.indexOf(id) === -1) lama.push(id); });
+    (baruIds || []).forEach(function (id) { if (id && baru.indexOf(id) === -1) baru.push(id); });
+    return {
+      lama: lama,
+      baru: baru,
+      tambah: baru.filter(function (id) { return lama.indexOf(id) === -1; }),
+      lepas: lama.filter(function (id) { return baru.indexOf(id) === -1; })
+    };
+  }
+
+  // Susun entri riwayat baru (belum ditulis ke store).
+  function susunRiwayatJadwal(a, lamaIds, baruIds, opts) {
+    opts = opts || {};
+    var d = bedaJadwal(lamaIds, baruIds);
+    if (!d.tambah.length && !d.lepas.length) return null;
+    var user = (typeof Auth !== 'undefined' && Auth && Auth.current) ? Auth.current() : null;
+    var entri = {
+      id: 'rj_' + Date.now().toString(36) + Math.floor(Math.random() * 1000),
+      pada: Utils.nowISO(),
+      oleh: opts.oleh || (user && user.nama) || (a && a.nama) || '-',
+      peran: opts.peran || peranPengguna(user),
+      tambah: d.tambah,
+      lepas: d.lepas,
+      dari: d.lama,
+      ke: d.baru,
+      dibaca: false
+    };
+    var riwayat = (Array.isArray(a.riwayat_jadwal) ? a.riwayat_jadwal : []).slice();
+    riwayat.unshift(entri);
+    return riwayat;
+  }
+
+  // Catat perubahan jadwal yang sudah/telah ditulis ke record (untuk jalur
+  // simpan yang menulis field lain sekaligus). Tidak menulis bila tidak ada
+  // perubahan. Mengembalikan entri yang tercatat (atau null).
+  function catatRiwayatJadwal(atlet, lamaIds, baruIds, opts) {
+    if (!atlet) return null;
+    var kini = (typeof UI !== 'undefined' && UI && UI.athleteById) ? UI.athleteById(atlet.id_atlet) : null;
+    if (kini) atlet = kini;
+    var riwayat = susunRiwayatJadwal(atlet, lamaIds, baruIds, opts);
+    if (!riwayat) return null;
+    Store.update('athletes', atlet.id, { riwayat_jadwal: riwayat });
+    return riwayat[0];
+  }
+
+  // Daftar perubahan jadwal seluruh atlet (terbaru di atas) — sumber
+  // "Aktivitas Terbaru" & notifikasi Superadmin.
+  function riwayatSemua(limit) {
+    var out = [];
+    Store.all('athletes').forEach(function (a) {
+      if (!Array.isArray(a.riwayat_jadwal)) return;
+      a.riwayat_jadwal.forEach(function (r) {
+        if (!r) return;
+        var salin = {};
+        for (var k in r) if (Object.prototype.hasOwnProperty.call(r, k)) salin[k] = r[k];
+        salin.id_atlet = a.id_atlet;
+        salin.nama_atlet = a.nama;
+        out.push(salin);
+      });
+    });
+    out.sort(function (x, y) {
+      return String(y.pada || '') < String(x.pada || '') ? -1 : 1;
+    });
+    return limit ? out.slice(0, limit) : out;
+  }
+
+  function belumDibacaJadwal() {
+    return riwayatSemua().filter(function (r) { return !r.dibaca; }).length;
+  }
+
+  function tandaiDibacaJadwal(idAtlet, idRiwayat) {
+    Store.all('athletes').forEach(function (a) {
+      if (a.id_atlet !== idAtlet || !Array.isArray(a.riwayat_jadwal)) return;
+      var berubah = false;
+      var rows = a.riwayat_jadwal.map(function (r) {
+        if (r && r.id === idRiwayat && !r.dibaca) {
+          berubah = true;
+          var salin = {};
+          for (var k in r) if (Object.prototype.hasOwnProperty.call(r, k)) salin[k] = r[k];
+          salin.dibaca = true;
+          return salin;
+        }
+        return r;
+      });
+      if (berubah) Store.update('athletes', a.id, { riwayat_jadwal: rows });
+    });
+  }
+
+  function tandaiSemuaDibacaJadwal() {
+    Store.all('athletes').forEach(function (a) {
+      if (!Array.isArray(a.riwayat_jadwal)) return;
+      var berubah = false;
+      var rows = a.riwayat_jadwal.map(function (r) {
+        if (r && !r.dibaca) {
+          berubah = true;
+          var salin = {};
+          for (var k in r) if (Object.prototype.hasOwnProperty.call(r, k)) salin[k] = r[k];
+          salin.dibaca = true;
+          return salin;
+        }
+        return r;
+      });
+      if (berubah) Store.update('athletes', a.id, { riwayat_jadwal: rows });
+    });
+  }
+
+  function labelRiwayatJadwal(r) {
+    var nama = (r && r.nama_atlet) || 'atlet';
+    if (r && r.peran === 'Atlet') return 'Atlet ' + nama + ' mengubah jadwal';
+    return 'Jadwal Atlet ' + nama + ' diubah oleh ' + ((r && (r.peran || r.oleh)) || '-');
+  }
+
+  function labelDaftarSesi(ids) {
+    if (!ids || !ids.length) return '(kosong)';
+    return ids.map(function (id) {
+      var s = byId(id);
+      return s ? labelPendek(s) : id;
+    }).join(', ');
+  }
+
+  /* ==================== TANGGAL BERIKUTNYA ==================== */
+
+  var URUT_HARI_JS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+  // Menit selesai sesi dari teks jam ("16.00-18.00" -> 18x60).
+  // Mengembalikan -1 bila tidak bisa diparsing (dianggap belum selesai).
+  function menitSelesai(jam) {
+    var bagian = String(jam || '').split('-');
+    var t = (bagian.length > 1 ? bagian[1] : bagian[0]).trim();
+    var m = /^(\d{1,2})[.:](\d{2})$/.exec(t);
+    if (!m) return -1;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  // Tanggal (ISO) pertemuan berikutnya untuk sebuah hari. Hari ini ikut
+  // dihitung bila sesinya belum/tengah berlangsung; bila jam sesi hari ini
+  // sudah lewat, yang dimaksud adalah pertemuan minggu berikutnya.
+  function berikutnyaTanggal(hari, jam, dariISO) {
+    var target = URUT_HARI_JS.indexOf(String(hari || ''));
+    if (target === -1) return '';
+    var d = Utils.parseISO(dariISO || Utils.todayISO());
+    if (isNaN(d.getTime())) return '';
+    var delta = (target - d.getDay() + 7) % 7;
+    var tanggal = Utils.addDaysISO(Utils.toISODate(d), delta);
+    var menit = menitSelesai(jam);
+    if (menit >= 0) {
+      var selesai = Utils.parseISO(tanggal);
+      selesai.setHours(Math.floor(menit / 60), menit % 60, 59, 999);
+      if (selesai.getTime() < Date.now()) {
+        tanggal = Utils.addDaysISO(tanggal, 7);
+      }
+    }
+    return tanggal;
+  }
+
+  function tanggalBerikutnya(sesi, dariISO) {
+    return berikutnyaTanggal(sesi ? sesi.hari : '', sesi ? sesi.jam : '', dariISO);
+  }
+
+  // Contoh hasil: "Senin, 23 Nov 2026".
+  function labelTanggalBerikutnya(sesi, dariISO) {
+    var iso = tanggalBerikutnya(sesi, dariISO);
+    if (!iso) return '-';
+    return Utils.dayName(iso) + ', ' + Utils.fmtDate(iso);
+  }
+
+  // Sesi terdekat dari hari ini (tanggal berikutnya terkecil, lalu jam mulai).
+  function sesiTerdekat(list, dariISO) {
+    var best = null;
+    var kunci = '';
+    (list || []).forEach(function (s) {
+      if (!s || s.aktif === false) return;
+      var tgl = tanggalBerikutnya(s, dariISO);
+      if (!tgl) return;
+      var k = tgl + ' ' + String(jamMulai(s.jam) || '');
+      if (!best || k < kunci) {
+        best = s;
+        kunci = k;
+      }
+    });
+    return best;
+  }
+
+  /* ==================== WARNA & ALAMAT LOKASI ==================== */
+
+  // Lencana warna per lokasi: 1 biru (SCPP), 2 merah (Kintono), 3 cyan
+  // (Unesa), 4 ungu (lokasi lain, hash stabil).
+  function warnaLokasi(sesiAtauNama) {
+    var nama = typeof sesiAtauNama === 'string'
+      ? sesiAtauNama : (sesiAtauNama && sesiAtauNama.lokasi_nama) || '';
+    var n = normalNamaLokasi(nama);
+    if (n.indexOf('puncak') !== -1) return 1;
+    if (n.indexOf('kintono') !== -1) return 2;
+    if (n.indexOf('unesa') !== -1) return 3;
+    var h = 0;
+    for (var i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) % 997;
+    return (h % 4) + 1;
+  }
+
+  // Alamat singkat lokasi dari master (untuk kartu jadwal atlet).
+  function alamatLokasi(sesi) {
+    var l = (sesi && sesi.lokasi_id && typeof Picker !== 'undefined' && Picker && Picker.masterById)
+      ? Picker.masterById(sesi.lokasi_id) : null;
+    return (l && l.alamat) ? String(l.alamat) : '';
   }
 
   /* ==================== PANEL PILIH SESI ==================== */
@@ -774,6 +1012,307 @@ var Jadwal = (function () {
 
     renderRingkas();
     return api;
+  }
+
+  /* ==================== UBAH JADWAL MILIK ATLET ====================
+     Modal "Pilih Jadwal Latihan" untuk atlet: semua sesi aktif
+     dikelompokkan per lokasi, kotak centang (boleh lebih dari satu),
+     sisa kuota per sesi, ringkasan perubahan sebelum menyimpan,
+     validasi kuota ulang saat simpan, dan pencatatan riwayat. */
+
+  function bukaUbahSaya(atlet, opts) {
+    opts = opts || {};
+    if (!atlet) return;
+    if ((atlet.status || 'aktif') !== 'aktif') {
+      Utils.toast('Hubungi pelatih untuk mengubah jadwal. Hanya atlet berstatus Aktif yang dapat mengubah jadwal.', 'danger');
+      return;
+    }
+    var host = document.getElementById('modal-host');
+    if (!host) return;
+    var ada = document.getElementById('m-ubah-jadwal');
+    if (ada && ada.parentNode) ada.parentNode.removeChild(ada);
+
+    var awal = {};
+    (Array.isArray(atlet.jadwal_sesi) ? atlet.jadwal_sesi : []).forEach(function (id) { awal[id] = true; });
+    var dipilih = {};
+    Object.keys(awal).forEach(function (id) { dipilih[id] = true; });
+    var kueri = '';
+    var lokTerpilih = '';
+    var sedangSimpan = false;
+
+    var opsiLok = [];
+    semua().forEach(function (s) {
+      if (s.aktif === false && !awal[s.id]) return;
+      var nama = s.lokasi_nama || 'Tanpa Lokasi';
+      if (opsiLok.indexOf(nama) === -1) opsiLok.push(nama);
+    });
+
+    host.insertAdjacentHTML('beforeend',
+      UI.modalShell('m-ubah-jadwal', 'Pilih Jadwal Latihan',
+        UI.backButton({ closeModal: 'm-ubah-jadwal' }) +
+        '<form data-no-dirty>' +
+        '<p class="muted small">Centang satu atau beberapa sesi latihan (boleh lebih dari satu). ' +
+        'Perubahan berlaku mulai pertemuan berikutnya — kehadiran yang sudah tercatat tidak berubah.</p>' +
+        '<div class="picker-search" style="margin-bottom:10px">' + UI.icon('search', 18) +
+        '<input type="search" data-uj-cari placeholder="Cari lokasi, hari, atau jam..." aria-label="Cari jadwal">' +
+        '</div>' +
+        '<div class="chip-row" data-uj-filter style="margin-bottom:8px">' +
+        '<button type="button" class="chip active" data-uj-lok="">Semua lokasi</button>' +
+        opsiLok.map(function (n) {
+          return '<button type="button" class="chip" data-uj-lok="' + Utils.esc(n) + '">' + Utils.esc(n) + '</button>';
+        }).join('') +
+        '</div>' +
+        '<div class="flex items-center justify-between flex-wrap gap-1">' +
+        '<span class="small muted" data-uj-counter></span>' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-uj-reset>Lepas semua pilihan</button>' +
+        '</div>' +
+        '<div data-uj-ringkas></div>' +
+        '<div data-uj-list></div>' +
+        '</form>',
+        '<button type="button" class="btn btn-ghost" data-uj-batal>Batal</button>' +
+        '<button type="button" class="btn" data-uj-simpan>Simpan Jadwal</button>'));
+
+    var el = document.getElementById('m-ubah-jadwal');
+    if (!el) return;
+    var pop = el.querySelector('.modal');
+    if (pop) pop.classList.add('modal-sheet');
+    UI.openModal('m-ubah-jadwal');
+
+    var listHost = el.querySelector('[data-uj-list]');
+    var ringkasHost = el.querySelector('[data-uj-ringkas]');
+    var counter = el.querySelector('[data-uj-counter]');
+    var cari = el.querySelector('[data-uj-cari]');
+    var simpanBtn = el.querySelector('[data-uj-simpan]');
+
+    function atletKini() {
+      var k = (typeof UI !== 'undefined' && UI && UI.athleteById) ? UI.athleteById(atlet.id_atlet) : null;
+      return k || atlet;
+    }
+
+    function perubahan() {
+      var d = bedaJadwal(Object.keys(awal), Object.keys(dipilih));
+      return d;
+    }
+
+    function adaPerubahan() {
+      var d = perubahan();
+      return !!(d.tambah.length || d.lepas.length);
+    }
+
+    function hasilFilter() {
+      var q = kueri.trim().toLowerCase();
+      return semua().filter(function (s) {
+        if (s.aktif === false && !dipilih[s.id] && !awal[s.id]) return false;
+        if (lokTerpilih && s.lokasi_nama !== lokTerpilih) return false;
+        if (!q) return true;
+        return String(s.lokasi_nama || '').toLowerCase().indexOf(q) !== -1 ||
+          String(s.hari || '').toLowerCase().indexOf(q) !== -1 ||
+          String(s.jam || '').toLowerCase().indexOf(q) !== -1;
+      });
+    }
+
+    function renderList() {
+      var hasil = hasilFilter();
+      if (!hasil.length) {
+        listHost.innerHTML = '<div class="picker-kosong">Jadwal tidak ditemukan</div>';
+        return;
+      }
+      var html = '';
+      var grupTerakhir = '';
+      hasil.forEach(function (s) {
+        if (s.lokasi_nama !== grupTerakhir) {
+          grupTerakhir = s.lokasi_nama;
+          html += '<div class="jp-grup">' + Utils.esc(grupTerakhir) + '</div>';
+        }
+        var on = !!dipilih[s.id];
+        var sisaReal = sisa(s);
+        var penuh = sisaReal <= 0;
+        var nonaktif = s.aktif === false;
+        var mati = (penuh && !on) || (nonaktif && !on);
+        var info;
+        if (nonaktif) info = on ? 'Sesi nonaktif · Anda terdaftar' : 'Sesi nonaktif';
+        else if (penuh) info = on ? 'Penuh · Anda terdaftar' : 'Penuh';
+        else info = 'Sisa ' + sisaReal + ' dari ' + (s.kuota || 0);
+        html += '<label class="picker-row jp-row' + (on ? ' active' : '') + (mati ? ' jp-mati' : '') + '"' +
+          ' data-row-sesi="' + Utils.esc(s.id) + '"' + (mati ? ' aria-disabled="true"' : '') + '>' +
+          '<input type="checkbox" value="' + Utils.esc(s.id) + '"' + (on ? ' checked' : '') + (mati ? ' disabled' : '') + '>' +
+          '<span class="picker-row-teks"><b>' + Utils.esc(labelSesi(s)) + '</b>' +
+          '<span class="small muted">' + Utils.esc(singkatanLokasi(s.lokasi_nama)) + ' · ' +
+          Utils.esc(s.lapangan || 0) + ' lapangan · ' + Utils.esc(s.pelatih || 0) + ' pelatih</span></span>' +
+          '<span class="jp-sisa' + (mati || penuh ? ' jp-sisa-penuh' : '') + '">' + Utils.esc(info) + '</span>' +
+          '</label>';
+      });
+      listHost.innerHTML = html;
+    }
+
+    function renderRingkas() {
+      var d = perubahan();
+      if (!d.tambah.length && !d.lepas.length) {
+        ringkasHost.innerHTML = '';
+      } else {
+        var html = '<div class="notice js-ringkas-ubah">';
+        if (d.tambah.length) {
+          html += '<div class="small"><b>Ditambah:</b> ' + d.tambah.map(function (id) {
+            var s = byId(id);
+            return '<span class="js-chip-tambah">' + Utils.esc(s ? labelPendek(s) : id) + '</span>';
+          }).join(' ') + '</div>';
+        }
+        if (d.lepas.length) {
+          html += '<div class="small"><b>Dilepas:</b> ' + d.lepas.map(function (id) {
+            var s = byId(id);
+            return '<span class="js-chip-lepas">' + Utils.esc(s ? labelPendek(s) : id) + '</span>';
+          }).join(' ') + '</div>';
+        }
+        html += '<div class="small muted">Perubahan berlaku mulai pertemuan berikutnya.</div></div>';
+        ringkasHost.innerHTML = html;
+      }
+      counter.textContent = Object.keys(dipilih).length + ' sesi dipilih';
+      if (simpanBtn) simpanBtn.disabled = !adaPerubahan() || sedangSimpan;
+      if (typeof App !== 'undefined' && App && App.setDirty) App.setDirty(adaPerubahan());
+    }
+
+    function render() {
+      renderRingkas();
+      renderList();
+    }
+
+    function tutupPaksa() {
+      if (typeof App !== 'undefined' && App && App.setDirty) App.setDirty(false);
+      UI.closeModal('m-ubah-jadwal');
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }
+
+    function cobaTutup() {
+      if (!adaPerubahan()) {
+        tutupPaksa();
+        return;
+      }
+      UI.confirmDialog('Ada perubahan jadwal yang belum disimpan. Tutup tanpa menyimpan?', 'Tutup Pilihan Jadwal').then(function (ok) {
+        if (ok) tutupPaksa();
+      });
+    }
+
+    function simpan() {
+      if (sedangSimpan) return;
+      var a = atletKini();
+      if ((a.status || 'aktif') !== 'aktif') {
+        Utils.toast('Status Anda bukan Aktif. Hubungi pelatih untuk mengubah jadwal.', 'danger');
+        return;
+      }
+      var d = perubahan();
+      if (!d.tambah.length && !d.lepas.length) {
+        tutupPaksa();
+        return;
+      }
+      if (!Object.keys(dipilih).length && Object.keys(awal).length) {
+        UI.confirmDialog('Anda mengosongkan semua jadwal latihan. Yakin melanjutkan?', 'Kosongkan Jadwal').then(function (ok) {
+          if (ok) lanjutSimpan(d);
+        });
+        return;
+      }
+      lanjutSimpan(d);
+    }
+
+    function lanjutSimpan(d) {
+      // Validasi ulang kuota saat ini juga (bukan hanya tampilan modal).
+      var a = atletKini();
+      var bermasalah = [];
+      d.tambah.forEach(function (id) {
+        var s = byId(id);
+        if (!s) return;
+        if (s.aktif === false) bermasalah.push(labelPanjang(s) + ' (sesi nonaktif)');
+        else if (sisa(s) <= 0) bermasalah.push(labelPanjang(s) + ' sudah penuh');
+      });
+      if (bermasalah.length) {
+        render();
+        Utils.toast('Jadwal tidak bisa disimpan: ' + bermasalah.join('; ') + '. Silakan lepas sesi tersebut.', 'danger');
+        return;
+      }
+      sedangSimpan = true;
+      if (simpanBtn) {
+        simpanBtn.disabled = true;
+        simpanBtn.textContent = 'Menyimpan...';
+      }
+      var user = (typeof Auth !== 'undefined' && Auth && Auth.current) ? Auth.current() : null;
+      simpanJadwalAtlet(a, Object.keys(dipilih), {
+        oleh: (user && user.nama) || a.nama,
+        peran: 'Atlet'
+      });
+      tutupPaksa();
+      Utils.toast('Jadwal berhasil diperbarui', 'success');
+      if (typeof opts.onSelesai === 'function') opts.onSelesai();
+    }
+
+    render();
+    setTimeout(function () { if (cari && cari.focus) cari.focus(); }, 30);
+
+    el.addEventListener('click', function (e) {
+      if (!e.target || !e.target.closest) return;
+      var closeBtn = e.target.closest('[data-modal-close="m-ubah-jadwal"], [data-back-close="m-ubah-jadwal"]');
+      if (closeBtn || e.target === el) {
+        e.preventDefault();
+        e.stopPropagation();
+        cobaTutup();
+        return;
+      }
+      if (e.target.closest('[data-uj-batal]')) {
+        e.stopPropagation();
+        cobaTutup();
+        return;
+      }
+      if (e.target.closest('[data-uj-simpan]')) {
+        e.preventDefault();
+        simpan();
+        return;
+      }
+      if (e.target.closest('[data-uj-reset]')) {
+        dipilih = {};
+        render();
+        return;
+      }
+      var lok = e.target.closest('[data-uj-lok]');
+      if (lok) {
+        lokTerpilih = lok.getAttribute('data-uj-lok') || '';
+        var tombol = el.querySelectorAll('[data-uj-lok]');
+        for (var i = 0; i < tombol.length; i++) {
+          tombol[i].classList.toggle('active', tombol[i] === lok);
+        }
+        renderList();
+        return;
+      }
+      var row = e.target.closest('[data-row-sesi]');
+      if (row && e.target.tagName !== 'INPUT') {
+        if (row.classList.contains('jp-mati')) return;
+        var id = row.getAttribute('data-row-sesi');
+        if (dipilih[id]) delete dipilih[id];
+        else dipilih[id] = true;
+        render();
+      }
+    });
+
+    el.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t && t.type === 'checkbox' && t.closest && t.closest('[data-row-sesi]')) {
+        if (t.checked) dipilih[t.value] = true;
+        else delete dipilih[t.value];
+        render();
+      }
+    });
+
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' || e.key === 'Esc') {
+        e.preventDefault();
+        e.stopPropagation();
+        cobaTutup();
+      }
+    });
+
+    if (cari) {
+      cari.addEventListener('input', function () {
+        kueri = cari.value;
+        renderList();
+      });
+    }
   }
 
   /* ==================== KELOLA JADWAL & KUOTA ==================== */
@@ -1122,6 +1661,20 @@ var Jadwal = (function () {
     bukaPeserta: bukaPeserta,
     simpanSesi: simpanSesi,
     setSesiAtlet: setSesiAtlet,
-    simpanJadwalAtlet: simpanJadwalAtlet
+    simpanJadwalAtlet: simpanJadwalAtlet,
+    bukaUbahSaya: bukaUbahSaya,
+    catatRiwayatJadwal: catatRiwayatJadwal,
+    riwayatSemua: riwayatSemua,
+    belumDibacaJadwal: belumDibacaJadwal,
+    tandaiDibacaJadwal: tandaiDibacaJadwal,
+    tandaiSemuaDibacaJadwal: tandaiSemuaDibacaJadwal,
+    labelRiwayatJadwal: labelRiwayatJadwal,
+    labelDaftarSesi: labelDaftarSesi,
+    berikutnyaTanggal: berikutnyaTanggal,
+    tanggalBerikutnya: tanggalBerikutnya,
+    labelTanggalBerikutnya: labelTanggalBerikutnya,
+    sesiTerdekat: sesiTerdekat,
+    warnaLokasi: warnaLokasi,
+    alamatLokasi: alamatLokasi
   };
 })();

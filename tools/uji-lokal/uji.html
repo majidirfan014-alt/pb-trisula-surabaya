@@ -439,6 +439,279 @@
       assert('Kelola Lokasi: nama sama (beda ejaan) ditolak dengan "Lokasi sudah ada"',
         errLok && errLok.textContent.indexOf('Lokasi sudah ada') !== -1, errLok && errLok.textContent);
       assert('Kelola Lokasi: lokasi tidak bertambah', Picker.masterAktif().length === 3);
+
+      // --- Riwayat & notifikasi perubahan jadwal (sinkron Atlet <-> Superadmin) ---
+      var alpha = UI.athleteById('TRS901');
+      Jadwal.simpanJadwalAtlet(alpha, ['ses_sc_sen', 'ses_sc_rab'], { oleh: 'Atlet Alpha', peran: 'Atlet' });
+      await tunda(120);
+      alpha = UI.athleteById('TRS901');
+      assert('Riwayat jadwal: perubahan atlet tercatat dengan penanda "Atlet"',
+        !!alpha.riwayat_jadwal && alpha.riwayat_jadwal.length === 1 &&
+        alpha.riwayat_jadwal[0].peran === 'Atlet' && alpha.riwayat_jadwal[0].oleh === 'Atlet Alpha',
+        JSON.stringify(alpha.riwayat_jadwal));
+      assert('Riwayat jadwal: sesi lama & baru tercatat (tambah Rabu, lepas KBH)',
+        alpha.riwayat_jadwal[0].tambah.length === 1 && alpha.riwayat_jadwal[0].tambah[0] === 'ses_sc_rab' &&
+        alpha.riwayat_jadwal[0].lepas.length === 1 && alpha.riwayat_jadwal[0].lepas[0] === 'ses_kb_sen' &&
+        alpha.riwayat_jadwal[0].dari.indexOf('ses_kb_sen') !== -1 &&
+        alpha.riwayat_jadwal[0].ke.indexOf('ses_sc_rab') !== -1);
+      assert('Riwayat jadwal: tidak dicatat bila tidak ada perubahan',
+        !Jadwal.catatRiwayatJadwal(alpha, ['ses_sc_sen', 'ses_sc_rab'], ['ses_sc_sen', 'ses_sc_rab'], { peran: 'Atlet' }));
+
+      await bukaHalaman('#/daftar-atlet');
+      assert('Daftar Atlet: kolom jadwal langsung menampilkan jadwal terbaru (SCPP Rab)',
+        document.querySelector('#daftar-atlet-list').textContent.indexOf('SCPP Rab 16.00') !== -1);
+      klik(document.querySelector('[data-detail-atlet="TRS901"]'));
+      await tunda(100);
+      var detail2 = document.getElementById('m-detail');
+      assert('Detail Atlet: bagian "Riwayat Perubahan Jadwal" tampil dengan penanda Atlet',
+        !!detail2 && detail2.textContent.indexOf('Riwayat Perubahan Jadwal') !== -1 &&
+        detail2.textContent.indexOf('SCPP Rab 16.00') !== -1 &&
+        !!detail2.querySelector('.badge'));
+      klik(detail2.querySelector('[data-back-close]'));
+      await tunda(80);
+
+      var beta = UI.athleteById('TRS902');
+      Jadwal.simpanJadwalAtlet(beta, ['ses_sc_sen', 'ses_kb_sen'], { peran: 'Superadmin' });
+      await tunda(80);
+      beta = UI.athleteById('TRS902');
+      assert('Perubahan oleh Superadmin tercatat dengan penanda "Superadmin"',
+        !!beta.riwayat_jadwal && beta.riwayat_jadwal.length === 1 &&
+        beta.riwayat_jadwal[0].peran === 'Superadmin' &&
+        beta.riwayat_jadwal[0].tambah.length === 1 && beta.riwayat_jadwal[0].tambah[0] === 'ses_kb_sen');
+
+      await bukaHalaman('#/beranda');
+      var aktv = document.getElementById('home-aktivitas');
+      assert('Beranda: kartu "Aktivitas Terbaru" tampil', !!aktv);
+      assert('Aktivitas: memuat "mengubah jadwal" dengan sesi lama & baru',
+        aktv.textContent.indexOf('mengubah jadwal') !== -1 &&
+        aktv.textContent.indexOf('Sebelum:') !== -1 && aktv.textContent.indexOf('Sesudah:') !== -1,
+        aktv.textContent.slice(0, 120));
+      var badge = document.getElementById('home-bell-badge');
+      assert('Lonceng: badge jumlah perubahan belum dibaca tampil',
+        !!badge && badge.textContent.trim().indexOf('2') !== -1, badge && badge.textContent);
+      var terisiRabu = Jadwal.terisi('ses_sc_rab');
+      assert('Sinkron kuota: perubahan jadwal atlet langsung mengubah angka Beranda',
+        terisiRabu >= 1 && alpha.riwayat_jadwal[0].ke.indexOf('ses_sc_rab') !== -1,
+        'terisi rabu=' + terisiRabu);
+      klik(aktv.querySelector('[data-tandai-semua]'));
+      await tunda(150);
+      var badge2 = document.getElementById('home-bell-badge');
+      assert('Tandai semua dibaca: badge lonceng kosong', !!badge2 && badge2.textContent.trim() === '',
+        badge2 && badge2.textContent);
+      assert('Tandai semua dibaca: entri berubah jadi dibaca',
+        UI.athleteById('TRS901').riwayat_jadwal[0].dibaca === true &&
+        UI.athleteById('TRS902').riwayat_jadwal[0].dibaca === true);
+      klik(document.getElementById('home-bell'));
+      await tunda(120);
+      var mAktv = document.getElementById('m-aktivitas');
+      assert('Lonceng: modal Aktivitas Terbaru terbuka',
+        !!mAktv && !mAktv.hidden && mAktv.textContent.indexOf('Aktivitas Terbaru') !== -1 &&
+        mAktv.textContent.indexOf('Atlet Alpha mengubah jadwal') !== -1);
+      klik(mAktv.querySelector('[data-back-close]'));
+      await tunda(80);
+
+      // Absensi asisten mengikuti jadwal terbaru (peserta sesi = sumber sama)
+      assert('Sinkron asisten: peserta sesi SCPP Rab memuat atlet dengan jadwal terbaru',
+        Jadwal.peserta('ses_sc_rab').some(function (x) { return x.id_atlet === 'TRS901'; }));
+    }
+
+    /* ==================== UJI ATLET: Jadwal Latihan Saya ==================== */
+    async function ujiAtlet() {
+      await bukaHalaman('#/kehadiran-saya');
+
+      // --- Kartu "Jadwal Latihan Saya" ---
+      var kartu = document.getElementById('js-kartu');
+      assert('Kehadiran Saya: kartu "Jadwal Latihan Saya" tampil di atas filter & rekap',
+        !!kartu && kartu.textContent.indexOf('Jadwal Latihan Saya') !== -1);
+      assert('Kartu jadwal: sesi terpilih tampil (hari, jam, lokasi)',
+        kartu.textContent.indexOf('Senin') !== -1 && kartu.textContent.indexOf('16.00-18.00') !== -1 &&
+        kartu.textContent.indexOf('Sport Center Puncak Permai') !== -1);
+      assert('Kartu jadwal: "Pertemuan berikutnya" menonjol dengan tanggal',
+        kartu.textContent.indexOf('Pertemuan berikutnya') !== -1 &&
+        /Senin, \d{1,2} \w+ \d{4}/.test(kartu.textContent), kartu.textContent.slice(0, 160));
+      assert('Kartu jadwal: alamat singkat lokasi tampil',
+        kartu.textContent.indexOf('Jl. Raya Darmo Permai III No.80, Dukuhpakis, Surabaya') !== -1);
+
+      // --- Perhitungan tanggal pertemuan berikutnya (jam-aware) ---
+      var hariIni = Utils.dayName(Utils.todayISO());
+      var tglMingguDepan = Utils.addDaysISO(Utils.todayISO(), 7);
+      var menitKini = new Date().getHours() * 60 + new Date().getMinutes();
+      assert('Tanggal berikutnya: sesi hari ini yang belum selesai -> hari ini',
+        Jadwal.berikutnyaTanggal(hariIni, '23.59-23.59', Utils.todayISO()) === Utils.todayISO(),
+        Jadwal.berikutnyaTanggal(hariIni, '23.59-23.59', Utils.todayISO()));
+      assert('Tanggal berikutnya: sesi hari ini yang sudah lewat -> minggu depan',
+        Jadwal.berikutnyaTanggal(hariIni, '00.00-00.00', Utils.todayISO()) ===
+        (menitKini >= 1 ? tglMingguDepan : Utils.todayISO()),
+        Jadwal.berikutnyaTanggal(hariIni, '00.00-00.00', Utils.todayISO()));
+      assert('Tanggal berikutnya: format label "Hari, D Mon YYYY"',
+        /^(\w+), \d{1,2} \w+ \d{4}$/.test(Jadwal.labelTanggalBerikutnya({ hari: 'Senin', jam: '16.00-18.00' })),
+        Jadwal.labelTanggalBerikutnya({ hari: 'Senin', jam: '16.00-18.00' }));
+      var tombolUbah = kartu.querySelector('[data-js-ubah]');
+      assert('Kartu jadwal: tombol "Ubah Jadwal" ada', !!tombolUbah && !tombolUbah.disabled);
+
+      // --- Modal "Pilih Jadwal Latihan" ---
+      klik(tombolUbah);
+      await tunda(150);
+      var modal = document.getElementById('m-ubah-jadwal');
+      assert('Modal "Pilih Jadwal Latihan" terbuka', !!modal && !modal.hidden);
+      assert('Modal: sesi dikelompokkan per lokasi', modal.querySelectorAll('.jp-grup').length >= 2,
+        'grup=' + modal.querySelectorAll('.jp-grup').length);
+      assert('Modal: kolom pencarian & filter lokasi tersedia',
+        !!modal.querySelector('[data-uj-cari]') && !!modal.querySelector('[data-uj-lok]'));
+      assert('Modal: sisa kuota tampil ("Sisa ... dari ...")', /Sisa \d+ dari \d+/.test(modal.textContent));
+      assert('Modal: awalnya tidak ada ringkasan perubahan',
+        modal.querySelector('[data-uj-ringkas]').textContent.trim() === '' &&
+        modal.querySelector('[data-uj-simpan]').disabled);
+
+      // Tambah sesi Rabu, lepas sesi Senin -> ringkasan perubahan tampil
+      modal.querySelector('[data-row-sesi="ses_sc_rab"] input').click();
+      await tunda(60);
+      assert('Ringkasan perubahan: "Ditambah" tampil sebelum menyimpan',
+        modal.querySelector('[data-uj-ringkas]').textContent.indexOf('Ditambah') !== -1);
+      modal.querySelector('[data-row-sesi="ses_sc_sen"] input').click();
+      await tunda(60);
+      var ringkas = modal.querySelector('[data-uj-ringkas]').textContent;
+      assert('Ringkasan perubahan: "Ditambah" & "Dilepas" tampil',
+        ringkas.indexOf('Ditambah') !== -1 && ringkas.indexOf('Dilepas') !== -1);
+      assert('Tombol Simpan aktif saat ada perubahan', !modal.querySelector('[data-uj-simpan]').disabled);
+
+      // Simpan (klik ganda tidak menggandakan perubahan)
+      klik(modal.querySelector('[data-uj-simpan]'));
+      klik(modal.querySelector('[data-uj-simpan]'));
+      await tunda(200);
+      assert('Simpan: modal tertutup', !document.getElementById('m-ubah-jadwal'));
+      var a2 = UI.athleteById('TRS910');
+      assert('Jadwal atlet diperbarui (tambah Rabu, lepas Senin)',
+        a2.jadwal_sesi.length === 1 && a2.jadwal_sesi[0] === 'ses_sc_rab',
+        JSON.stringify(a2.jadwal_sesi));
+      assert('Notifikasi "Jadwal berhasil diperbarui" tampil',
+        !!document.getElementById('toast-host') &&
+        document.getElementById('toast-host').textContent.indexOf('Jadwal berhasil diperbarui') !== -1);
+      assert('Riwayat tercatat sekali (anti klik ganda), penanda "Atlet"',
+        !!a2.riwayat_jadwal && a2.riwayat_jadwal.length === 1 &&
+        a2.riwayat_jadwal[0].peran === 'Atlet' && a2.riwayat_jadwal[0].oleh === 'Atlet Uji' &&
+        a2.riwayat_jadwal[0].tambah[0] === 'ses_sc_rab' && a2.riwayat_jadwal[0].lepas[0] === 'ses_sc_sen',
+        JSON.stringify(a2.riwayat_jadwal));
+
+      // Kartu langsung ter-update tanpa refresh manual
+      var kartu2 = document.getElementById('js-kartu');
+      assert('Kartu langsung ter-update tanpa refresh (Rabu tampil, Senin hilang)',
+        kartu2.textContent.indexOf('Rabu') !== -1 &&
+        kartu2.textContent.indexOf('Senin') === -1 &&
+        kartu2.textContent.indexOf('Pertemuan berikutnya') !== -1,
+        kartu2.textContent.slice(0, 160));
+
+      // --- Riwayat perubahan tampil di sisi atlet ---
+      var riw = document.getElementById('js-riwayat-kartu');
+      assert('Riwayat Perubahan Jadwal tampil di halaman atlet',
+        !!riw && riw.textContent.indexOf('Riwayat Perubahan Jadwal') !== -1 &&
+        riw.textContent.indexOf('Ditambah') !== -1 && riw.textContent.indexOf('Dilepas') !== -1 &&
+        riw.textContent.indexOf('Atlet') !== -1);
+
+      // --- Sinkron dengan Superadmin & Asisten (satu sumber data) ---
+      assert('Sinkron: peserta sesi SCPP Rab memuat atlet ini (dipakai Beranda & absensi asisten)',
+        Jadwal.peserta('ses_sc_rab').some(function (x) { return x.id_atlet === 'TRS910'; }));
+      assert('Sinkron: terisi sesi SCPP Senin berkurang setelah sesi dilepas',
+        !Jadwal.peserta('ses_sc_sen').some(function (x) { return x.id_atlet === 'TRS910'; }));
+
+      // --- Profil Atlet menampilkan jadwal yang sama ---
+      await bukaHalaman('#/profil');
+      var kartuProfil = document.getElementById('js-kartu');
+      assert('Profil Atlet: jadwal yang sama tampil',
+        !!kartuProfil && kartuProfil.textContent.indexOf('Jadwal Latihan Saya') !== -1 &&
+        kartuProfil.textContent.indexOf('SCPP') !== -1);
+
+      // --- Sesi penuh: tidak bisa dipilih, kecuali sesi sendiri ---
+      await bukaHalaman('#/kehadiran-saya');
+      Store.update('jadwal_sesi', 'ses_kb_sen', { kuota: Jadwal.terisi('ses_kb_sen') });
+      Store.update('jadwal_sesi', 'ses_sc_rab', { kuota: Jadwal.terisi('ses_sc_rab') });
+      await tunda(60);
+      klik(document.querySelector('#js-kartu [data-js-ubah]'));
+      await tunda(150);
+      modal = document.getElementById('m-ubah-jadwal');
+      var barisPenuh = modal.querySelector('[data-row-sesi="ses_kb_sen"]');
+      assert('Sesi penuh (bukan miliknya) ditampilkan "Penuh" dan tidak bisa dipilih',
+        !!barisPenuh && barisPenuh.classList.contains('jp-mati') &&
+        barisPenuh.textContent.indexOf('Penuh') !== -1 && barisPenuh.querySelector('input').disabled);
+      var barisSendiri = modal.querySelector('[data-row-sesi="ses_sc_rab"]');
+      assert('Sesi penuh milik sendiri tetap bisa dipilih/dilepas ("Anda terdaftar")',
+        !!barisSendiri && !barisSendiri.classList.contains('jp-mati') &&
+        barisSendiri.textContent.indexOf('Anda terdaftar') !== -1 &&
+        !barisSendiri.querySelector('input').disabled);
+      klik(modal.querySelector('[data-uj-batal]'));
+      await tunda(120);
+      assert('Tutup tanpa perubahan: langsung tertutup tanpa konfirmasi',
+        !document.getElementById('m-ubah-jadwal'));
+
+      // --- Validasi kuota ulang saat simpan (perubahan bersamaan) ---
+      Store.update('jadwal_sesi', 'ses_kb_sen', { kuota: 24 });
+      Store.update('jadwal_sesi', 'ses_sc_rab', { kuota: 56 });
+      var toastHost = document.getElementById('toast-host');
+      if (toastHost) toastHost.innerHTML = '';
+      klik(document.querySelector('#js-kartu [data-js-ubah]'));
+      await tunda(150);
+      modal = document.getElementById('m-ubah-jadwal');
+      modal.querySelector('[data-row-sesi="ses_kb_sen"] input').click(); // dipilih saat masih ada sisa
+      await tunda(60);
+      Store.update('jadwal_sesi', 'ses_kb_sen', { kuota: Jadwal.terisi('ses_kb_sen') }); // penuh mendadak
+      klik(modal.querySelector('[data-uj-simpan]'));
+      await tunda(150);
+      assert('Simpan ditolak saat sesi tiba-tiba penuh (pesan jelas)',
+        !!document.getElementById('toast-host') &&
+        document.getElementById('toast-host').textContent.indexOf('penuh') !== -1,
+        document.getElementById('toast-host') ? document.getElementById('toast-host').textContent.slice(0, 160) : '(tidak ada toast)');
+      assert('Modal tetap terbuka & daftar diperbarui setelah penolakan',
+        !!document.getElementById('m-ubah-jadwal'));
+      assert('Data jadwal tidak berubah saat simpan ditolak',
+        UI.athleteById('TRS910').jadwal_sesi.join(',') === 'ses_sc_rab');
+      Store.update('jadwal_sesi', 'ses_kb_sen', { kuota: 24 });
+
+      // --- Konfirmasi menutup modal dengan perubahan belum disimpan ---
+      klik(document.querySelector('#m-ubah-jadwal [data-uj-batal]'));
+      await tunda(120);
+      var konf = document.querySelector('.confirm-dialog-open');
+      assert('Tutup modal dengan perubahan belum disimpan -> muncul konfirmasi',
+        !!konf && konf.textContent.indexOf('belum disimpan') !== -1);
+      klik(document.querySelector('[data-confirm="no"]'));
+      await tunda(120);
+      assert('Konfirmasi "Batal": modal tetap terbuka', !!document.getElementById('m-ubah-jadwal'));
+      klik(document.querySelector('#m-ubah-jadwal [data-uj-batal]'));
+      await tunda(120);
+      klik(document.querySelector('[data-confirm="yes"]'));
+      await tunda(150);
+      assert('Konfirmasi "Ya": modal tertutup tanpa menyimpan',
+        !document.getElementById('m-ubah-jadwal') &&
+        UI.athleteById('TRS910').jadwal_sesi.join(',') === 'ses_sc_rab');
+
+      // --- Konfirmasi saat mengosongkan semua jadwal ---
+      klik(document.querySelector('#js-kartu [data-js-ubah]'));
+      await tunda(150);
+      klik(document.querySelector('#m-ubah-jadwal [data-uj-reset]'));
+      await tunda(60);
+      klik(document.querySelector('#m-ubah-jadwal [data-uj-simpan]'));
+      await tunda(120);
+      var konfKosong = document.querySelector('.confirm-dialog-open');
+      assert('Kosongkan semua jadwal -> muncul konfirmasi',
+        !!konfKosong && konfKosong.textContent.indexOf('mengosongkan') !== -1);
+      klik(document.querySelector('[data-confirm="yes"]'));
+      await tunda(150);
+      assert('Jadwal berhasil dikosongkan setelah konfirmasi',
+        UI.athleteById('TRS910').jadwal_sesi.length === 0);
+      var kartuKosong = document.getElementById('js-kartu');
+      assert('Kartu kosong: pesan "Anda belum memilih jadwal latihan" + tombol "Pilih Jadwal"',
+        !!kartuKosong && kartuKosong.textContent.indexOf('Anda belum memilih jadwal latihan') !== -1 &&
+        kartuKosong.textContent.indexOf('Pilih Jadwal') !== -1);
+
+      // --- Aturan status: Cuti -> tombol Ubah nonaktif + pesan ---
+      Shared.catatPerubahanStatus(UI.athleteById('TRS910'), 'cuti', 'Uji');
+      await tunda(120);
+      var kartuCuti = document.getElementById('js-kartu');
+      var tombolCuti = kartuCuti.querySelector('[data-js-ubah]');
+      assert('Atlet Cuti: tombol Ubah/Pilih Jadwal dinonaktifkan',
+        !!tombolCuti && tombolCuti.disabled);
+      assert('Atlet Cuti: pesan "Hubungi pelatih untuk mengubah jadwal" tampil',
+        kartuCuti.textContent.indexOf('Hubungi pelatih untuk mengubah jadwal') !== -1);
+      Shared.catatPerubahanStatus(UI.athleteById('TRS910'), 'aktif', 'Uji');
     }
 
     /* ==================== UJI ASISTEN ==================== */
@@ -649,6 +922,13 @@
           userId: sudah.id, role: 'asisten', nama: sudah.nama, username: sudah.username,
           id_atlet: null, exp: Date.now() + 3600000
         }));
+      } else if (peran === 'atlet') {
+        buatAtlet({ id_atlet: 'TRS910', nama: 'Atlet Uji', jadwal_sesi: ['ses_sc_sen'], sekolah: 'SD Uji' });
+        var uAtlet = Store.findOne('users', function (x) { return x.id_atlet === 'TRS910'; });
+        localStorage.setItem('pbts_session', JSON.stringify({
+          userId: uAtlet.id, role: 'atlet', nama: uAtlet.nama, username: uAtlet.username,
+          id_atlet: 'TRS910', exp: Date.now() + 3600000
+        }));
       } else {
         var admin = Store.findOne('users', function (u) { return u.username === 'superadmin'; });
         localStorage.setItem('pbts_session', JSON.stringify({
@@ -659,6 +939,7 @@
       App.init();
       await tunda(150);
       if (peran === 'asisten') await ujiAsisten();
+      else if (peran === 'atlet') await ujiAtlet();
       else await ujiSuperadmin();
       tutup();
     }

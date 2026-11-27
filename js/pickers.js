@@ -3,10 +3,18 @@ var Picker = (function () {
   // Lokasi utama dengan ID TETAP. Seeding hanya membuat lokasi bila ID belum
   // ada, sehingga tidak pernah menumpuk walau dimuat berulang / banyak tab.
   var DEFAULT_LOKASI = [
-    { id: 'loc_scpp', nama: 'Sport Center Puncak Permai' },
-    { id: 'loc_kintono', nama: 'Kintono Badminton Hall' },
-    { id: 'loc_unesa', nama: 'Lap. Atletik Unesa' }
+    { id: 'loc_scpp', nama: 'Sport Center Puncak Permai', alamat: 'Jl. Raya Darmo Permai III No.80, Dukuhpakis, Surabaya' },
+    { id: 'loc_kintono', nama: 'Kintono Badminton Hall', alamat: 'Jl. Tidar No.33-35, Sawahan, Surabaya' },
+    { id: 'loc_unesa', nama: 'Lap. Atletik Unesa', alamat: 'Kampus Unesa Ketintang, Surabaya' }
   ];
+  // Alamat sementara (placeholder) yang pernah terisi otomatis sebelum alamat
+  // asli tersedia — hanya string persis ini yang diganti oleh migrasi, alamat
+  // yang sudah diubah manual tidak akan disentuh.
+  var ALAMAT_PLACEHOLDER = {
+    loc_scpp: ['Kawasan Puncak Permai, Surabaya'],
+    loc_kintono: ['Surabaya'],
+    loc_unesa: ['Kampus Unesa, Surabaya']
+  };
   // Nama lama yang diganti namanya (ID tetap, agar data lama tidak putus).
   var RENAME_LOKASI = [{ dari: 'Kintono Hall', ke: 'Kintono Badminton Hall' }];
   var LOKASI_LAMA = ['Lapangan Utama', 'Lapangan 2', 'GOR Surabaya'];
@@ -72,6 +80,7 @@ var Picker = (function () {
     Store.insert(KOLEKSI_LOKASI, {
       id: id,
       nama: def ? def.nama : String(nama || '').trim(),
+      alamat: (def && def.alamat) || '',
       aktif: true
     });
     return id;
@@ -101,17 +110,46 @@ var Picker = (function () {
   // Seeding idempotent: setiap lokasi utama dibuat HANYA bila ID tetapnya
   // belum ada. Bila record dengan nama sama sudah ada (ID lama), tidak dibuat
   // tambahan - deduplikasi yang akan menyatukannya ke ID tetap.
+  // Field alamat (singkat) diisi untuk record lama yang belum memilikinya
+  // tanpa menimpa alamat yang sudah diatur.
   function initMaster() {
     try {
       DEFAULT_LOKASI.forEach(function (d) {
-        if (Store.find(KOLEKSI_LOKASI, d.id)) return;
-        if (masterCariNama(d.nama)) return;
-        Store.insert(KOLEKSI_LOKASI, {
-          id: d.id,
-          nama: d.nama,
-          aktif: true
-        });
+        var rec = Store.find(KOLEKSI_LOKASI, d.id);
+        if (!rec) {
+          if (masterCariNama(d.nama)) return;
+          Store.insert(KOLEKSI_LOKASI, {
+            id: d.id,
+            nama: d.nama,
+            alamat: d.alamat || '',
+            aktif: true
+          });
+          return;
+        }
+        if (rec.alamat === undefined || rec.alamat === null) {
+          Store.update(KOLEKSI_LOKASI, rec.id, { alamat: d.alamat || '' });
+        }
       });
+      Store.all(KOLEKSI_LOKASI).forEach(function (l) {
+        if (l && (l.alamat === undefined || l.alamat === null)) {
+          var def = defaultByNama(l.nama);
+          Store.update(KOLEKSI_LOKASI, l.id, { alamat: (def && def.alamat) || '' });
+        }
+      });
+      // Sekali jalan: ganti alamat placeholder lama dengan alamat asli.
+      // Hanya string placeholder persis yang diganti — edit manual aman.
+      try {
+        if (!localStorage.getItem(CONFIG.PREFIX + 'lokasi_alamat_v3')) {
+          DEFAULT_LOKASI.forEach(function (d) {
+            var daftar = ALAMAT_PLACEHOLDER[d.id] || [];
+            var rec = Store.find(KOLEKSI_LOKASI, d.id);
+            if (rec && daftar.indexOf(String(rec.alamat || '')) !== -1 && d.alamat) {
+              Store.update(KOLEKSI_LOKASI, rec.id, { alamat: d.alamat });
+            }
+          });
+          localStorage.setItem(CONFIG.PREFIX + 'lokasi_alamat_v3', '1');
+        }
+      } catch (e) {}
     } catch (e) {}
   }
 
@@ -1014,11 +1052,12 @@ var Picker = (function () {
         '<button type="button" class="btn btn-sm" data-lokasi-tambah>' + UI.icon('plus', 18) + ' Tambah Lokasi</button>' +
         '</div>' +
         (daftar.length ? '<div class="table-wrap"><table class="table"><thead><tr>' +
-          '<th>Nama Lokasi</th><th>Status</th><th class="align-center">Aksi</th>' +
+          '<th>Nama Lokasi</th><th>Alamat Singkat</th><th>Status</th><th class="align-center">Aksi</th>' +
           '</tr></thead><tbody>' +
           daftar.map(function (l) {
             return '<tr>' +
               '<td><b>' + Utils.esc(l.nama) + '</b></td>' +
+              '<td class="small">' + (l.alamat ? Utils.esc(l.alamat) : '<span class="sel-kosong">-</span>') + '</td>' +
               '<td>' + UI.statusBadge(l.aktif === false ? 'nonaktif' : 'aktif') + '</td>' +
               '<td class="align-center"><div class="flex gap-1" style="justify-content:center;flex-wrap:wrap">' +
               '<button type="button" class="btn btn-sm btn-secondary" data-lokasi-edit="' + Utils.esc(l.id) + '">Edit</button>' +
@@ -1036,6 +1075,11 @@ var Picker = (function () {
           UI.backButton({ closeModal: 'm-lokasi' }) +
           '<form id="form-lokasi" novalidate>' +
           UI.field({ name: 'nama', label: 'Nama Lokasi', required: true, value: lok ? lok.nama : '', placeholder: 'contoh: Lapangan Utama' }) +
+          UI.field({
+            name: 'alamat', label: 'Alamat Singkat', value: lok ? (lok.alamat || '') : '',
+            placeholder: 'contoh: Kawasan Puncak Permai, Surabaya',
+            help: 'Ditampilkan pada kartu jadwal latihan atlet. Opsional.'
+          }) +
           UI.field({
             name: 'aktif', label: 'Status', type: 'select', value: !lok || lok.aktif !== false ? '1' : '0',
             options: [{ value: '1', label: 'Aktif' }, { value: '0', label: 'Nonaktif' }]
@@ -1059,6 +1103,7 @@ var Picker = (function () {
         }
         masterSimpan({
           nama: String(d.nama).trim(),
+          alamat: String(d.alamat || '').trim(),
           aktif: d.aktif === '1'
         }, lok ? lok.id : null);
         UI.closeModal('m-lokasi');

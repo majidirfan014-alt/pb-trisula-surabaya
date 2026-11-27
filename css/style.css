@@ -5804,3 +5804,218 @@ body.picker-open {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============ Jadwal Latihan Saya (kartu atlet) ============ */
+
+.js-next {
+  margin: 4px 0 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--grad-brand);
+  color: #fff;
+  box-shadow: var(--shadow-accent);
+}
+
+.js-next-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.92;
+}
+
+.js-next-utama {
+  font-size: 1.35rem;
+  font-weight: 800;
+  margin-top: 4px;
+  line-height: 1.25;
+}
+
+.js-next-sub {
+  font-size: 0.92rem;
+  opacity: 0.92;
+  margin-top: 2px;
+}
+
+.js-sesi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.js-sesi {
+  background: var(--card, #fff);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--primary-700);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.js-sesi.js-warna-1 { border-left-color: #0b3d91; }
+.js-sesi.js-warna-2 { border-left-color: #d62839; }
+.js-sesi.js-warna-3 { border-left-color: #0e7490; }
+.js-sesi.js-warna-4 { border-left-color: #7c3aed; }
+
+.js-lokasi-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: var(--primary-50);
+  color: var(--primary-800);
+}
+
+.js-lokasi-badge.js-warna-1 { background: #e6eefb; color: #0b3d91; }
+.js-lokasi-badge.js-warna-2 { background: #fdecee; color: #a31621; }
+.js-lokasi-badge.js-warna-3 { background: #cffafe; color: #0e7490; }
+.js-lokasi-badge.js-warna-4 { background: #ede9fe; color: #6d28d9; }
+
+.js-hari {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--primary-800);
+}
+
+.js-jam {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--ink);
+  margin-top: 6px;
+}
+
+.js-lokasi-nama {
+  font-weight: 700;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.js-alamat {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.js-tgl-next {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--primary-50);
+  color: var(--primary-800);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.js-tgl-next b {
+  font-size: 0.88rem;
+}
+
+.js-ubah-bar {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.js-ubah-bar .btn {
+  min-height: 48px;
+  min-width: 170px;
+  flex: 1 1 auto;
+  font-size: 1rem;
+}
+
+.js-ringkas-ubah {
+  margin: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.js-chip-tambah,
+.js-chip-lepas {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.js-chip-tambah {
+  background: var(--ok-bg, #dcfce7);
+  color: var(--ok, #15803d);
+}
+
+.js-chip-lepas {
+  background: var(--danger-bg, #fdecee);
+  color: var(--danger, #a31621);
+}
+
+.js-riwayat summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--primary-800);
+  padding: 4px 0;
+  list-style: none;
+}
+
+.js-riwayat summary::-webkit-details-marker {
+  display: none;
+}
+
+.js-riwayat summary::after {
+  content: "";
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-right: 2.5px solid var(--muted);
+  border-bottom: 2.5px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.js-riwayat[open] summary::after {
+  transform: rotate(-135deg);
+}
+
+.js-riwayat .list-rows {
+  margin-top: 8px;
+}
+
+.aktivitas-belum {
+  background: var(--primary-50);
+  border-left: 3px solid var(--accent);
+}
+
+/* Bottom sheet penuh di HP untuk modal pilih jadwal atlet */
+@media (max-width: 640px) {
+  .modal .modal-sheet,
+  .modal.modal-sheet {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    width: 100%;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .js-next-utama {
+    font-size: 1.18rem;
+  }
+
+  .js-ubah-bar .btn {
+    width: 100%;
+  }
+}
