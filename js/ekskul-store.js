@@ -61,12 +61,10 @@ var EkskulConfig = {
     pertandingan: 'Result Pertandingan'
   },
   // Role yang boleh menulis data (selain proses publik pendaftaran).
-  // Pelatih Ekskul: penilaian, absensi, pertandingan, parameter, serta
-  // pengelolaan user (sekolah/guru/siswa) pada sekolah tautannya saja —
-  // batasan detail dijaga di EkskulStore.assertWrite.
+  // Pelatih Ekskul = kontrol penuh (setara Superadmin).
   ROLE_PENULIS: {
     superadmin: 'semua',
-    pelatih: ['assessments', 'parameters', 'attendance', 'matches', 'students', 'teachers', 'schools', 'activity_log']
+    pelatih: 'semua'
   },
   // Hak akses pelatih yang dapat dimatikan Superadmin (Pengaturan > Pelatih).
   HAK_PELATIH_KEYS: ['absensi', 'pertandingan', 'pengelola_user', 'kelola_sekolah', 'kelola_guru', 'kelola_siswa'],
@@ -184,82 +182,8 @@ var EkskulStore = (function () {
     if (!canWrite(collection)) {
       throw new Error('Anda tidak memiliki izin untuk mengubah data.');
     }
-    var s = (typeof EkskulAuth !== 'undefined' && EkskulAuth && EkskulAuth.getSession)
-      ? EkskulAuth.getSession() : null;
-    if (!s || s.role !== 'pelatih') return;
-
-    // ---- Batas hak Pelatih Ekskul (dijaga di tingkat logika) ----
-    var ids = s.sekolah_ids || [];
-    function tolak(pesan) {
-      throw new Error(pesan || 'Anda tidak memiliki izin untuk mengubah data.');
-    }
-    function diSekolahSaya(sekolahId) {
-      return !sekolahId || ids.indexOf(sekolahId) !== -1;
-    }
-    function cariSiswa(id) {
-      var semua = read('students');
-      for (var i = 0; i < semua.length; i++) {
-        if (semua[i].id === id) return semua[i];
-      }
-      return null;
-    }
-
-    var perluHak = {
-      attendance: 'absensi',
-      matches: 'pertandingan',
-      schools: 'pengelola_user',
-      teachers: 'pengelola_user',
-      students: 'pengelola_user'
-    };
-    var subHak = { schools: 'kelola_sekolah', teachers: 'kelola_guru', students: 'kelola_siswa' };
-    if (perluHak[collection] && typeof EkskulAuth.hakPelatih === 'function' && !EkskulAuth.hakPelatih(perluHak[collection])) {
-      tolak('Fitur ini dinonaktifkan oleh Superadmin untuk akun Anda.');
-    }
-    if (subHak[collection] && typeof EkskulAuth.hakPelatih === 'function' && !EkskulAuth.hakPelatih(subHak[collection])) {
-      tolak('Fitur ini dinonaktifkan oleh Superadmin untuk akun Anda.');
-    }
-
-    // Pelatih tidak boleh menyentuh akun pelatih lain / pengaturan.
-    if (collection === 'coaches' || collection === 'settings' || collection === 'categories') {
-      tolak('Anda tidak memiliki izin untuk mengubah data.');
-    }
-
-    if (collection === 'schools') {
-      if (aksi === 'tambah' || aksi === 'hapus') {
-        tolak('Hubungi Superadmin untuk menambah atau menghapus sekolah.');
-      }
-      if (item && ids.indexOf(item.id) === -1) {
-        tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
-      }
-      return;
-    }
-
-    if (collection === 'students' || collection === 'teachers') {
-      if (item && !diSekolahSaya(item.sekolah_id)) {
-        tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
-      }
-      return;
-    }
-
-    if (collection === 'assessments' || collection === 'attendance' || collection === 'matches') {
-      if (!item) return;
-      if ((aksi === 'ubah' || aksi === 'hapus') && item.diinput_oleh && item.diinput_oleh !== s.userId) {
-        tolak('Anda hanya dapat mengubah atau menghapus data yang Anda input sendiri.');
-      }
-      if (collection === 'matches') {
-        (item.siswa_ids || []).forEach(function (sid) {
-          var sx = cariSiswa(sid);
-          if (sx && !diSekolahSaya(sx.sekolah_id)) {
-            tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
-          }
-        });
-        return;
-      }
-      var target = cariSiswa(item.siswa_id);
-      if (target && !diSekolahSaya(target.sekolah_id)) {
-        tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
-      }
-    }
+    // Catatan: Pelatih Ekskul berkontrol penuh (setara Superadmin) sehingga
+    // tidak ada batasan sekolah/entri milik sendiri lagi di tingkat logika.
   }
 
   function write(collection, items) {
@@ -563,7 +487,8 @@ var EkskulAuth = (function () {
 
   function isSuperadmin() {
     var s = getSession();
-    return !!s && s.role === 'superadmin';
+    // Pelatih Ekskul bertugas sebagai Superadmin (kontrol penuh).
+    return !!s && (s.role === 'superadmin' || s.role === 'pelatih');
   }
 
   function isViewer() {
@@ -581,14 +506,10 @@ var EkskulAuth = (function () {
     return !!s && s.role === 'pelatih';
   }
 
-  // Hak akses pelatih yang sedang login (default semua aktif; Superadmin
-  // dapat mematikan lewat Pengaturan > Pelatih).
+  // Hak akses pelatih yang sedang login. Pelatih Ekskul = kontrol penuh
+  // (setara Superadmin) sehingga seluruh fitur selalu terbuka.
   function hakPelatih(kunci) {
-    var s = getSession();
-    if (!s || s.role !== 'pelatih') return true;
-    var c = EkskulStore.find('coaches', s.userId);
-    if (!c || !c.hak_akses) return true;
-    return c.hak_akses[kunci] !== false;
+    return true;
   }
 
   // true bila penulisan data diizinkan: belum ada sesi (proses publik:

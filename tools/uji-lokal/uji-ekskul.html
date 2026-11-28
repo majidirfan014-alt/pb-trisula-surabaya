@@ -325,9 +325,9 @@
       await bukaHalaman('#/penilaian');
       var opsiSekolah = Array.prototype.map.call(
         document.querySelectorAll('#pp-sekolah option'), function (o) { return o.textContent; }).join('|');
-      assert('Sekolah pada form hanya yang ditautkan (tanpa sekolah lain)',
+      assert('Sekolah pada form Input Penilaian: seluruh sekolah (kontrol penuh)',
         opsiSekolah.indexOf('Cendekia') !== -1 && opsiSekolah.indexOf('Bahagia') !== -1 &&
-        opsiSekolah.indexOf('Harapan') === -1, opsiSekolah);
+        opsiSekolah.indexOf('Harapan') !== -1, opsiSekolah);
 
       // --- Input penilaian multi-siswa dengan pemilih angka 1-10 ---
       var tanggal = new Date();
@@ -430,20 +430,19 @@
         document.querySelectorAll('[data-panel-siswa]').length === 1 &&
         document.querySelector('#page-content').textContent.indexOf('Mode edit') !== -1);
 
-      // --- Logika: tolak tulis untuk siswa sekolah lain ---
+      // --- Kontrol penuh: tulis untuk siswa sekolah lain diizinkan ---
       var siswaHarapan = EkskulStore.findOne('students', function (s) {
         return EkskulData.namaSekolah(s.sekolah_id).indexOf('Harapan') !== -1;
       });
-      var ditolakAkses = '';
+      var ujiLintas = null;
       try {
-        EkskulStore.insert('assessments', {
+        ujiLintas = EkskulStore.insert('assessments', {
           siswa_id: siswaHarapan.id, tanggal: iso, values: { prm_tek_lob: 5 }, kedisiplinan: 5
         });
-      } catch (e) {
-        ditolakAkses = e.message || '';
-      }
-      assert('Input siswa sekolah lain DITOLAK di tingkat logika',
-        ditolakAkses.indexOf('akses') !== -1, ditolakAkses);
+      } catch (e) {}
+      assert('Kontrol penuh: input siswa sekolah mana pun diizinkan',
+        !!ujiLintas && !!EkskulStore.find('assessments', ujiLintas.id));
+      if (ujiLintas) EkskulStore.remove('assessments', ujiLintas.id);
 
       // --- Profil pelatih: ganti kata sandi ---
       await bukaHalaman('#/profil');
@@ -467,8 +466,8 @@
       var navLinks = Array.prototype.map.call(document.querySelectorAll('#sidebar .side-link[data-nav]'), function (a) {
         return a.getAttribute('data-nav');
       });
-      assert('Sidebar pelatih: urutan Beranda, Nilai, Riwayat, Absensi, Pertandingan, User, Profil',
-        navLinks.join(',') === 'beranda,penilaian,riwayat-penilaian,absensi,pertandingan,pengelola-user,profil',
+      assert('Sidebar pelatih: urutan Beranda, Pengguna, Pengaturan, Nilai, Riwayat, Absensi, Pertandingan, User, Profil',
+        navLinks.join(',') === 'beranda,pengguna,pengaturan,penilaian,riwayat-penilaian,absensi,pertandingan,pengelola-user,profil',
         navLinks.join(','));
       assert('Bottom nav HP: tombol "Lainnya" membuka menu tambahan',
         !!document.querySelector('#bottom-nav [data-open-more]'));
@@ -497,8 +496,9 @@
       var opsiAbs = Array.prototype.map.call(document.querySelectorAll('#pa-sekolah option'), function (o) {
         return o.textContent;
       }).join('|');
-      assert('Input Absensi: sekolah terbatas pada tautan pelatih (tanpa sekolah lain)',
-        opsiAbs.indexOf('Harapan') === -1 && opsiAbs.length > 0, opsiAbs);
+      assert('Input Absensi: seluruh sekolah tersedia (pelatih kontrol penuh)',
+        opsiAbs.indexOf('Harapan') !== -1 && opsiAbs.indexOf('Cendekia') !== -1 &&
+        opsiAbs.indexOf('Bahagia') !== -1, opsiAbs);
       var tglAbs = new Date();
       var isoAbs = tglAbs.getFullYear() + '-' + String(tglAbs.getMonth() + 1).padStart(2, '0') + '-' + String(tglAbs.getDate()).padStart(2, '0');
       isiNilai(document.querySelector('#pa-tanggal'), isoAbs);
@@ -539,7 +539,7 @@
         document.querySelectorAll('[data-pa-row]').length === 1);
       klik(document.querySelector('#pa-batal'));
       await tunda(100);
-      // Entri role lain hanya bisa dilihat
+      // Entri role lain dapat dikelola (kontrol penuh)
       EkskulStore.insert('attendance', {
         siswa_id: EkskulStore.where('students', function (sx) {
           return sx.sekolah_id === EkskulStore.find('coaches', sesi.userId).sekolah_ids[0];
@@ -549,8 +549,10 @@
       });
       EkskulApp.render();
       await tunda(150);
-      assert('Absensi: entri role lain tanpa tombol edit (hanya lihat)',
-        document.querySelector('#page-content').textContent.indexOf('Diinput role lain') !== -1);
+      assert('Absensi: entri role lain juga dapat dikelola (kontrol penuh)',
+        document.querySelector('#page-content').textContent.indexOf('Diinput role lain') === -1 &&
+        document.querySelectorAll('[data-pa-edit]').length >= 2,
+        'edit=' + document.querySelectorAll('[data-pa-edit]').length);
       // Output kehadiran terlihat di role lain (sekolah/guru/siswa)
       var rekapView = EkskulHitung.ringkasanAbsensi(EkskulStore.where('students', function (sx) {
         return (sesi.sekolah_ids || []).indexOf(sx.sekolah_id) !== -1;
@@ -613,8 +615,10 @@
       });
       EkskulApp.render();
       await tunda(150);
-      assert('Pertandingan: entri pelatih lain tanpa tombol edit (hanya lihat)',
-        document.querySelector('#page-content').textContent.indexOf('Diinput pelatih lain') !== -1);
+      assert('Pertandingan: entri pelatih lain juga dapat dikelola (kontrol penuh)',
+        document.querySelector('#page-content').textContent.indexOf('Diinput pelatih lain') === -1 &&
+        document.querySelectorAll('[data-ptp-edit]').length >= 2,
+        'edit=' + document.querySelectorAll('[data-ptp-edit]').length);
       klik(document.querySelector('[data-ptp-edit="' + matchBaru.id + '"]'));
       await tunda(150);
       assert('Pertandingan: tombol Edit membuka form mode edit',
@@ -628,8 +632,8 @@
       var teksPU = document.querySelector('#page-content').textContent;
       assert('Pengelola User: tab Sekolah / Guru / Siswa tampil',
         teksPU.indexOf('Sekolah') !== -1 && teksPU.indexOf('Guru') !== -1 && teksPU.indexOf('Siswa') !== -1);
-      assert('Tab Sekolah: keterangan "Hubungi Superadmin untuk menambah sekolah"',
-        teksPU.indexOf('Hubungi Superadmin untuk menambah sekolah') !== -1);
+      assert('Tab Sekolah: keterangan pengelolaan sekolah tampil',
+        teksPU.indexOf('Sekolah Tautan') !== -1 && teksPU.indexOf('Pengguna') !== -1);
       klik(document.querySelector('[data-pu-edit-sekolah]'));
       await tunda(80);
       isiNilai(document.getElementById('pes-alamat'), 'Alamat Uji Diperbarui');
@@ -655,8 +659,8 @@
       var opsiGuru = Array.prototype.map.call(document.querySelectorAll('#gr-sekolah option'), function (o) {
         return o.textContent;
       }).join('|');
-      assert('Form guru pelatih: pilihan sekolah hanya tautan pelatih',
-        opsiGuru.indexOf('Harapan') === -1, opsiGuru);
+      assert('Form guru pelatih: seluruh sekolah dapat dipilih (kontrol penuh)',
+        opsiGuru.indexOf('Harapan') !== -1, opsiGuru);
       document.getElementById('gr-nama').value = 'Guru Ditambah';
       document.getElementById('gr-username').value = 'uji.guru.tambah';
       document.getElementById('gr-password').value = 'rahasia123';
@@ -707,61 +711,44 @@
         EkskulStore.where('attendance', function (a) { return a.siswa_id === siswaContoh.id; }).length === absenYoga &&
         absenYoga > 0, 'absen=' + absenYoga);
 
-      // ================= BATAS HAK (TINGKAT LOGIKA) =================
-      var tolak = '';
-      try {
-        EkskulStore.insert('schools', { nama: 'Sekolah Baru', status: 'aktif' });
-      } catch (e) { tolak = e.message || ''; }
-      assert('Ditolak: pelatih tidak boleh menambah sekolah',
-        tolak.indexOf('Hubungi Superadmin') !== -1, tolak);
-      tolak = '';
-      try {
-        var pelatihLain = EkskulStore.findOne('coaches', function (c) { return c.id !== sesi.userId; });
-        EkskulStore.update('coaches', pelatihLain.id, { nama: 'Diubah Paksa' });
-      } catch (e) { tolak = e.message || ''; }
-      assert('Ditolak: pelatih tidak boleh mengelola akun pelatih lain',
-        tolak.indexOf('izin') !== -1, tolak);
-      tolak = '';
-      try {
-        var siswaHarapan2 = EkskulStore.findOne('students', function (sx) {
-          return EkskulData.namaSekolah(sx.sekolah_id).indexOf('Harapan') !== -1;
-        });
-        EkskulStore.update('students', siswaHarapan2.id, { nama: 'Diretas' });
-      } catch (e) { tolak = e.message || ''; }
-      assert('Ditolak: edit siswa sekolah di luar tautan',
-        tolak.indexOf('akses') !== -1, tolak);
+      // ================= KONTROL PENUH (TINGKAT LOGIKA) =================
+      var jumlahSekolahSebelum = EkskulStore.all('schools').length;
+      EkskulStore.insert('schools', { nama: 'Sekolah Kontrol Penuh', status: 'aktif' });
+      assert('Kontrol penuh: pelatih dapat menambah sekolah',
+        EkskulStore.all('schools').length === jumlahSekolahSebelum + 1);
+      var sekolahUji = EkskulStore.findOne('schools', function (x) { return x.nama === 'Sekolah Kontrol Penuh'; });
+      EkskulStore.remove('schools', sekolahUji.id);
+      var pelatihLain = EkskulStore.findOne('coaches', function (c) { return c.id !== sesi.userId; });
+      var namaAsliPelatih = pelatihLain.nama;
+      EkskulStore.update('coaches', pelatihLain.id, { nama: 'Diubah Kontrol Penuh' });
+      assert('Kontrol penuh: pelatih dapat mengelola akun pelatih lain',
+        EkskulStore.find('coaches', pelatihLain.id).nama === 'Diubah Kontrol Penuh');
+      EkskulStore.update('coaches', pelatihLain.id, { nama: namaAsliPelatih });
+      var siswaLainSekolah = EkskulStore.findOne('students', function (sx) {
+        return EkskulData.namaSekolah(sx.sekolah_id).indexOf('Harapan') !== -1;
+      });
+      var namaAsliSiswa = siswaLainSekolah.nama;
+      EkskulStore.update('students', siswaLainSekolah.id, { nama: 'Diubah Kontrol Penuh' });
+      assert('Kontrol penuh: pelatih dapat mengelola siswa sekolah mana pun',
+        EkskulStore.find('students', siswaLainSekolah.id).nama === 'Diubah Kontrol Penuh');
+      EkskulStore.update('students', siswaLainSekolah.id, { nama: namaAsliSiswa });
 
-      // ================= HAK AKSES SUPERADMIN =================
-      var sesiPelatih = EkskulAuth.getSession();
-      forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Admin', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
-      EkskulStore.update('coaches', sesiPelatih.userId, {
-        hak_akses: { absensi: true, pertandingan: true, pengelola_user: false, kelola_sekolah: true, kelola_guru: true, kelola_siswa: true }
-      });
-      forge(sesiPelatih);
-      EkskulApp.render();
-      await tunda(150);
-      assert('Hak akses: menu "Pengelola User" hilang dari sidebar pelatih',
-        !document.querySelector('[data-nav="pengelola-user"]'));
-      EkskulApp.setDirty(false);
-      window.location.hash = '#/pengelola-user';
-      await tunda(200);
-      assert('Hak akses: akses URL langsung ditolak (kembali ke Beranda)',
-        window.location.hash === '#/beranda', window.location.hash);
-      tolak = '';
-      try {
-        EkskulStore.insert('students', { id_siswa: 'EKS-999', nama: 'Uji', kelas: '1A', sekolah_id: idSekolahTautan, status: 'aktif' });
-      } catch (e) { tolak = e.message || ''; }
-      assert('Hak akses: operasi Pengelola User ditolak di tingkat logika',
-        tolak.indexOf('dinonaktifkan') !== -1, tolak);
-      forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Admin', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
-      EkskulStore.update('coaches', sesiPelatih.userId, {
-        hak_akses: { absensi: true, pertandingan: true, pengelola_user: true, kelola_sekolah: true, kelola_guru: true, kelola_siswa: true }
-      });
-      forge(sesiPelatih);
-      EkskulApp.render();
-      await tunda(150);
-      assert('Hak akses: menu "Pengelola User" kembali setelah diaktifkan',
-        !!document.querySelector('[data-nav="pengelola-user"]'));
+      // ================= MENU KONTROL PENUH =================
+      assert('Kontrol penuh: menu Pengguna & Pengaturan tersedia di sidebar pelatih',
+        !!document.querySelector('[data-nav="pengguna"]') && !!document.querySelector('[data-nav="pengaturan"]'));
+      await bukaHalaman('#/pengguna');
+      assert('Kontrol penuh: halaman Pengguna dapat diakses pelatih',
+        document.querySelector('#page-content').textContent.indexOf('Sekolah') !== -1 &&
+        document.querySelector('#page-content').textContent.indexOf('Pelatih Ekskul') !== -1);
+      await bukaHalaman('#/pengaturan');
+      assert('Kontrol penuh: halaman Pengaturan (Role + Grade) dapat diakses pelatih',
+        document.querySelector('#page-content').textContent.indexOf('Pengaturan Grade') !== -1);
+      await bukaHalaman('#/pengelola-user');
+      klik(document.querySelector('[data-ptab="sekolah"]'));
+      await tunda(80);
+      assert('Kontrol penuh: halaman Pengelola User tetap dapat diakses',
+        document.querySelector('#page-content').textContent.indexOf('tab Sekolah') !== -1 &&
+        document.querySelector('#page-content').textContent.indexOf('Pengguna') !== -1);
     }
 
     /* ==================== UJI SEKOLAH / GURU (penonton) ==================== */

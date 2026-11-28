@@ -47,7 +47,8 @@ var EkskulPages = (function () {
   }
 
   function isSuperadmin() {
-    return session().role === 'superadmin';
+    // Pelatih Ekskul bertugas sebagai Superadmin (kontrol penuh).
+    return session().role === 'superadmin' || session().role === 'pelatih';
   }
 
   function isSiswa() {
@@ -59,21 +60,12 @@ var EkskulPages = (function () {
   }
 
   /* =====================  PEMBATASAN CAKUPAN DATA  ===================== */
-  // Pelatih Ekskul hanya melihat/menginput data sekolah yang ditautkan
-  // padanya; Sekolah & Guru Sekolah hanya milik sekolahnya sendiri;
+  // Pelatih Ekskul (kontrol penuh) & Superadmin melihat semua data;
+  // Sekolah & Guru Sekolah hanya milik sekolahnya sendiri;
   // Siswa/Siswi hanya melihat datanya sendiri.
   function scopedSchools() {
     var s = session();
-    if (s.role === 'superadmin') return EkskulStore.all('schools');
-    if (s.role === 'pelatih') {
-      var set = {};
-      (s.sekolah_ids || []).forEach(function (id) {
-        set[id] = true;
-      });
-      return EkskulStore.where('schools', function (x) {
-        return set[x.id];
-      });
-    }
+    if (isSuperadmin()) return EkskulStore.all('schools');
     return EkskulStore.where('schools', function (x) {
       return x.id === s.sekolah_id;
     });
@@ -81,7 +73,7 @@ var EkskulPages = (function () {
 
   function scopedTeachers() {
     var s = session();
-    if (s.role === 'superadmin') return EkskulStore.all('teachers');
+    if (isSuperadmin()) return EkskulStore.all('teachers');
     return EkskulStore.where('teachers', function (x) {
       return x.sekolah_id === s.sekolah_id;
     });
@@ -89,7 +81,7 @@ var EkskulPages = (function () {
 
   function scopedStudents() {
     var s = session();
-    if (s.role === 'superadmin') {
+    if (isSuperadmin()) {
       return EkskulStore.where('students', function (x) {
         return x.status !== 'nonaktif';
       });
@@ -99,28 +91,28 @@ var EkskulPages = (function () {
         return x.id === s.siswa_id;
       });
     }
-    if (s.role === 'pelatih') {
-      var set = {};
-      (s.sekolah_ids || []).forEach(function (id) {
-        set[id] = true;
-      });
-      return EkskulStore.where('students', function (x) {
-        return set[x.sekolah_id] && x.status !== 'nonaktif';
-      });
-    }
     return EkskulStore.where('students', function (x) {
       return x.sekolah_id === s.sekolah_id && x.status !== 'nonaktif';
     });
   }
 
+  // Daftar ID sekolah dalam cakupan sesi berjalan (semua untuk Superadmin
+  // dan Pelatih Ekskul yang berkontrol penuh).
+  function cakupanSekolahIds() {
+    var s = session();
+    if (isSuperadmin()) {
+      return EkskulStore.all('schools').map(function (x) {
+        return x.id;
+      });
+    }
+    if (s.sekolah_ids && s.sekolah_ids.length) return s.sekolah_ids;
+    return s.sekolah_id ? [s.sekolah_id] : [];
+  }
+
   // Menolak upaya melihat data sekolah lain lewat manipulasi nilai.
   function assertSchoolAccess(sekolahId) {
     var s = session();
-    if (s.role === 'superadmin') return true;
-    if (s.role === 'pelatih') {
-      if (!sekolahId || (s.sekolah_ids || []).indexOf(sekolahId) !== -1) return true;
-      throw new Error('Anda tidak memiliki akses ke data sekolah tersebut.');
-    }
+    if (isSuperadmin()) return true;
     if (!sekolahId || sekolahId === s.sekolah_id) return true;
     throw new Error('Anda tidak memiliki akses ke data sekolah tersebut.');
   }
@@ -872,7 +864,7 @@ var EkskulPages = (function () {
       if (!isSuperadmin()) {
         var s = session();
         if (s.role === 'pelatih') {
-          if ((s.sekolah_ids || []).indexOf(sx.sekolah_id) === -1) return false;
+          if (cakupanSekolahIds().indexOf(sx.sekolah_id) === -1) return false;
         }
       }
       if (f.sekolah_id && sx.sekolah_id !== f.sekolah_id) return false;
@@ -887,7 +879,7 @@ var EkskulPages = (function () {
     var rows = rowsData.map(function (a) {
       var sx = EkskulStore.find('students', a.siswa_id) || {};
       var r = EkskulHitung.ringkasanPenilaian([sx], a.tanggal, a.tanggal);
-      var milikSendiri = a.diinput_oleh === session().userId;
+      var milikSendiri = isSuperadmin() || a.diinput_oleh === session().userId;
       return '<td>' + Utils.esc(Utils.fmtDate(a.tanggal)) + '</td>' +
         '<td><b>' + Utils.esc(sx.nama || '-') + '</b><div class="small muted">' + Utils.esc(sx.id_siswa || '') + '</div></td>' +
         '<td>' + Utils.esc(EkskulData.namaSekolah(sx.sekolah_id)) + '</td>' +
@@ -1081,7 +1073,7 @@ var EkskulPages = (function () {
     var rowsData = EkskulStore.where('attendance', function (a) {
       var sx = EkskulStore.find('students', a.siswa_id);
       if (!sx) return false;
-      if ((s.sekolah_ids || []).indexOf(sx.sekolah_id) === -1) return false;
+      if (cakupanSekolahIds().indexOf(sx.sekolah_id) === -1) return false;
       if (f.sekolah_id && sx.sekolah_id !== f.sekolah_id) return false;
       if (f.siswa_id && a.siswa_id !== f.siswa_id) return false;
       if (f.status && a.status !== f.status) return false;
@@ -1094,7 +1086,7 @@ var EkskulPages = (function () {
 
     var rows = rowsData.map(function (a) {
       var sx = EkskulStore.find('students', a.siswa_id) || {};
-      var milikSendiri = a.diinput_oleh === s.userId;
+      var milikSendiri = isSuperadmin() || a.diinput_oleh === s.userId;
       return '<td>' + Utils.esc(Utils.fmtDate(a.tanggal)) + '</td>' +
         '<td>' + Utils.esc(EkskulData.namaSekolah(sx.sekolah_id)) + '</td>' +
         '<td><b>' + Utils.esc(sx.nama || '-') + '</b><div class="small muted">' + Utils.esc(sx.id_siswa || '') + '</div></td>' +
@@ -1428,7 +1420,7 @@ var EkskulPages = (function () {
       }).filter(Boolean);
       if (!peserta.length) return false;
       var dalam = peserta.some(function (sx) {
-        return (s.sekolah_ids || []).indexOf(sx.sekolah_id) !== -1;
+        return cakupanSekolahIds().indexOf(sx.sekolah_id) !== -1;
       });
       if (!dalam) return false;
       if (f.sekolah_id && !peserta.some(function (sx) { return sx.sekolah_id === f.sekolah_id; })) return false;
@@ -1449,7 +1441,7 @@ var EkskulPages = (function () {
         var sx = EkskulStore.find('students', id);
         return sx ? sx.nama : '-';
       }).join(' & ');
-      var milikSendiri = m.diinput_oleh === s.userId;
+      var milikSendiri = isSuperadmin() || m.diinput_oleh === s.userId;
       return '<td>' + Utils.esc(m.nomor || '-') + '</td>' +
         '<td>' + Utils.esc(Utils.fmtDate(m.tanggal)) + '</td>' +
         '<td>' + Utils.esc(m.turnamen || '-') + '</td>' +
@@ -3626,7 +3618,7 @@ var EkskulPages = (function () {
         { label: 'Jumlah Guru', align: 'center' }, { label: 'Jumlah Siswa', align: 'center' },
         { label: 'Aksi', align: 'right' }
       ], rows, { empty: 'Belum ada sekolah yang ditautkan.' }) +
-      '<div class="pesan-panel warn mt-2">Hubungi Superadmin untuk menambah sekolah baru atau mengubah tautan sekolah Anda.</div>' +
+      '<div class="pesan-panel warn mt-2">Tambah/hapus sekolah dilakukan lewat menu <b>Pengguna &gt; tab Sekolah</b>. Tautan sekolah pelatih diatur lewat <b>Pengguna &gt; tab Pelatih Ekskul &gt; Edit</b>.</div>' +
       '</div>';
   }
 
@@ -3735,7 +3727,7 @@ var EkskulPages = (function () {
 
   function tabGuruPelatih() {
     var s = session();
-    var ids = s.sekolah_ids || [];
+    var ids = cakupanSekolahIds();
     var rows = EkskulStore.where('teachers', function (t) {
       return ids.indexOf(t.sekolah_id) !== -1;
     }).sort(function (a, b) {
@@ -3779,7 +3771,7 @@ var EkskulPages = (function () {
 
   function bindTabGuruPelatih(root) {
     var s = session();
-    var ids = s.sekolah_ids || [];
+    var ids = cakupanSekolahIds();
     var tambah = root.querySelector('[data-pu-tambah-guru]');
     if (tambah) {
       tambah.addEventListener('click', function () {
@@ -3853,7 +3845,7 @@ var EkskulPages = (function () {
 
   function tabSiswaPelatih() {
     var s = session();
-    var ids = s.sekolah_ids || [];
+    var ids = cakupanSekolahIds();
     var f = state.pengelolaUser.filterSiswa;
     if (f.sekolah_id && ids.indexOf(f.sekolah_id) === -1) f.sekolah_id = '';
     var daftar = EkskulStore.where('students', function (sx) {
@@ -3945,7 +3937,7 @@ var EkskulPages = (function () {
 
   function bindTabSiswaPelatih(root) {
     var s = session();
-    var ids = s.sekolah_ids || [];
+    var ids = cakupanSekolahIds();
     var f = state.pengelolaUser.filterSiswa;
 
     bindFilter(root.querySelector('.filter-ekskul'), function (key, value) {
@@ -4016,8 +4008,8 @@ var EkskulPages = (function () {
   /* =====================  BERANDA / DASHBOARD  ===================== */
 
   function pageHome(root) {
-    if (isSuperadmin()) return pageHomeSuperadmin(root);
     if (isPelatih()) return pageHomePelatih(root);
+    if (isSuperadmin()) return pageHomeSuperadmin(root);
     return pageHomeViewer(root);
   }
 
@@ -4045,7 +4037,7 @@ var EkskulPages = (function () {
     var absensi = EkskulHitung.ringkasanAbsensi(siswaScope, f.dari, f.sampai);
     var pertandingan = EkskulHitung.ringkasanPertandingan(siswaScope, f.dari, f.sampai);
 
-    var html = UI.pageHeader('Dashboard Superadmin', 'Ringkasan seluruh sekolah binaan ekstrakurikuler.') +
+    var html = UI.pageHeader(session().role === 'pelatih' ? 'Dashboard Pelatih' : 'Dashboard Superadmin', 'Ringkasan seluruh sekolah binaan ekstrakurikuler.') +
       '<div class="card">' +
       '<div class="card-title">' + UI.icon('search', 22) + 'Filter</div>' +
       '<div class="filter-ekskul cols-4">' +

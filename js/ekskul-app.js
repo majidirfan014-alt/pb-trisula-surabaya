@@ -24,11 +24,13 @@ var EkskulApp = (function () {
     ],
     pelatih: [
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
+      { id: 'pengguna', label: 'Pengguna', short: 'Pengguna', icon: 'users' },
+      { id: 'pengaturan', label: 'Pengaturan', short: 'Pengaturan', icon: 'settings' },
       { id: 'penilaian', label: 'Input Penilaian', short: 'Nilai', icon: 'clipboard', bottom: true },
       { id: 'riwayat-penilaian', label: 'Riwayat Penilaian', short: 'Riwayat', icon: 'calendar' },
-      { id: 'absensi', label: 'Input Absensi', short: 'Absensi', icon: 'calendar', bottom: true, hak: 'absensi' },
-      { id: 'pertandingan', label: 'Input Pertandingan', short: 'Lomba', icon: 'trophy', bottom: true, hak: 'pertandingan' },
-      { id: 'pengelola-user', label: 'Pengelola User', short: 'User', icon: 'users', hak: 'pengelola_user' },
+      { id: 'absensi', label: 'Input Absensi', short: 'Absensi', icon: 'calendar', bottom: true },
+      { id: 'pertandingan', label: 'Input Pertandingan', short: 'Lomba', icon: 'trophy', bottom: true },
+      { id: 'pengelola-user', label: 'Pengelola User', short: 'User', icon: 'users' },
       { id: 'profil', label: 'Profil', short: 'Profil', icon: 'user' }
     ],
     sekolah: [
@@ -164,7 +166,9 @@ var EkskulApp = (function () {
     var judul = session.role === 'superadmin' ? 'EKSTRAKURIKULER' : 'EKSTRAKURIKULER';
     var sub = session.role === 'superadmin'
       ? 'Superadmin'
-      : (session.sekolah_nama || (session.role === 'guru' ? 'Guru Sekolah' : 'Sekolah'));
+      : (session.role === 'pelatih'
+        ? 'Pelatih Ekskul'
+        : (session.sekolah_nama || (session.role === 'guru' ? 'Guru Sekolah' : 'Sekolah')));
 
     var html =
       '<a class="brand" href="#/beranda" style="margin-bottom:16px">' +
