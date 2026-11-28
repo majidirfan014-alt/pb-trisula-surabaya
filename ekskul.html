@@ -53,9 +53,7 @@
         </div>
 
         <div class="seed-box mt-2">
-          <button type="button" class="btn btn-sm btn-secondary btn-block" id="btn-seed">Muat Data Contoh (Demo)</button>
-          <p class="hint-kecil mt-1 mb-0">Membuat 3 sekolah, 3 guru, 2 pelatih, dan 15 siswa/siswi (semua akun login siap pakai) beserta nilai, absensi, dan pertandingan contoh agar hasil dashboard langsung terlihat. Data nyata tidak ditimpa.</p>
-          <div id="seed-info" hidden></div>
+          <p class="hint-kecil mt-1 mb-0">Data contoh (demo) tidak lagi disertakan. Sisa data contoh lama dibersihkan otomatis saat halaman ini dibuka — data asli Anda tidak disentuh.</p>
         </div>
 
         <div class="auth-foot">
@@ -78,79 +76,11 @@
         });
       }
 
-      function tampilkanHasil(hasil, gulir) {
-        var info = document.getElementById('seed-info');
-        var btn = document.getElementById('btn-seed');
-        if (!info || !btn) return;
-        var r = hasil.ringkasan || {};
-        var html = '<div class="pesan-panel ok">' +
-          '<b>' + (hasil.sudah ? 'Data contoh sudah ada sebelumnya.' : 'Data contoh berhasil dimuat!') + '</b>' +
-          'Akun dummy siap dipakai di halaman Masuk. Daftar akun dan kata sandi dummy hanya ' +
-          'dicantumkan pada laporan, tidak ditampilkan di antarmuka.' +
-          '</div>' +
-          '<div class="chip-row mt-2">' +
-          ['sekolah', 'guru', 'pelatih', 'siswa', 'penilaian', 'absensi', 'pertandingan'].map(function (k) {
-            return '<span class="terpilih-chip">' + (r[k] || 0) + ' ' + k + '</span>';
-          }).join('') +
-          '</div>' +
-          '<button type="button" class="btn btn-sm btn-danger btn-block mt-2" id="btn-hapus-dummy">Hapus Data Dummy</button>' +
-          '<p class="hint-kecil mt-1 mb-0">"Hapus Data Dummy" hanya menghapus data berpenanda contoh — data asli Anda tetap utuh.</p>';
-        info.hidden = false;
-        info.innerHTML = html;
-        btn.textContent = hasil.sudah ? 'Data Contoh Sudah Dimuat' : 'Data Contoh Dimuat';
-        var hapus = document.getElementById('btn-hapus-dummy');
-        if (hapus) {
-          hapus.addEventListener('click', function () {
-            if (!window.confirm('Hapus seluruh data contoh (demo)? Data asli Anda tidak akan ikut terhapus.')) return;
-            var n = EkskulSeed.hapusDataDummy();
-            info.innerHTML = '<div class="pesan-panel ok"><b>Data contoh dihapus (' + n + ' data).</b>' +
-              'Muat ulang halaman ini bila ingin memuat data contoh yang baru.</div>';
-            btn.textContent = 'Muat Data Contoh (Demo)';
-            btn.disabled = false;
-          });
-        }
-        if (gulir) info.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-
-      function muatContoh() {
-        var btn = document.getElementById('btn-seed');
-        var info = document.getElementById('seed-info');
-        if (!btn || !info || btn.disabled) return;
-        btn.disabled = true;
-        btn.textContent = 'Menyiapkan data contoh...';
-        EkskulSeed.muat().then(function (hasil) { tampilkanHasil(hasil, true); }, function (err) {
-          info.hidden = false;
-          info.innerHTML = '<div class="pesan-panel err"><b>Gagal memuat data contoh.</b>' +
-            Utils.esc(err && err.message ? err.message : String(err)) + '</div>';
-          btn.disabled = false;
-          btn.textContent = 'Muat Data Contoh (Demo)';
-        });
-      }
-
-      function sudahAdaDataContoh() {
-        try {
-          return localStorage.getItem(EkskulConfig.PREFIX + 'seed_v2') === '1';
-        } catch (e) {
-          return false;
-        }
-      }
-
-      function bindSeed() {
-        var btn = document.getElementById('btn-seed');
-        if (!btn) return;
-        btn.addEventListener('click', muatContoh);
-      }
-
       function boot() {
         bindBack();
-        bindSeed();
-        // Muat data contoh otomatis begitu halaman dibuka; bila sudah ada,
-        // langsung tampilkan daftar akunnya tanpa diproses ulang.
-        if (sudahAdaDataContoh()) {
-          tampilkanHasil({ sudah: true, akun: EkskulSeed.daftarAkun() });
-        } else {
-          muatContoh();
-        }
+        // Bersihkan sisa data contoh dari instalasi lama (idempoten, tidak
+        // membuat data baru, dan tidak menyentuh data asli pengguna).
+        EkskulSeed.muat();
       }
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
       else boot();
