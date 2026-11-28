@@ -11,6 +11,7 @@ var EkskulSeed = (function () {
   var PREFIX = EkskulConfig.PREFIX;
   var FLAG_VERSI = PREFIX + 'seed_v2';
   var FLAG_UP = PREFIX + 'seed_v3_up';
+  var FLAG_UP4 = PREFIX + 'seed_v4_up';
 
   function key(collection) {
     return PREFIX + collection;
@@ -171,6 +172,16 @@ var EkskulSeed = (function () {
   // 8 pertemuan absensi (2x seminggu selama 4 minggu).
   var TANGGAL_ABSEN = [2, 4, 7, 9, 11, 14, 16, 18];
 
+  // Pendaftaran contoh yang sengaja berstatus "menunggu persetujuan".
+  var GURU_MENUNGGU = [
+    { nama: 'Rahmawati Dewi', username: 'guru.rahma', no_hp: '0812-0000-0002', sekolah: 'cendekia' },
+    { nama: 'Andika Putra', username: 'guru.andika', no_hp: '0812-0000-0003', sekolah: 'harapan' }
+  ];
+  var SISWA_MENUNGGU = [
+    { nama: 'Laras Ayu', kelas: '7B', jk: 'Perempuan', usia: 12, username: 'demo.laras', sekolah: 'cendekia' },
+    { nama: 'Bagas Wijaya', kelas: '8A', jk: 'Laki-laki', usia: 13, username: 'demo.bagas', sekolah: 'bahagia' }
+  ];
+
   var muatSedang = null;
 
   function muat() {
@@ -253,6 +264,7 @@ var EkskulSeed = (function () {
       var assessments = read('assessments');
       var attendance = read('attendance');
       var byName = {};
+      var sekolahKeyDariId = {};
 
       // Penilaian contoh diatribusikan ke akun pelatih dummy sesuai sekolah.
       function pelatihUntuk(sekolahKey, idx) {
@@ -281,6 +293,7 @@ var EkskulSeed = (function () {
         };
         students.push(siswa);
         byName[row.nama] = siswa;
+        sekolahKeyDariId[siswa.id] = row.sekolah;
 
         // Penilaian 5 sesi mingguan (tren ringan, sebaran nilai untuk grade A-E).
         var pelatih = pelatihUntuk(row.sekolah, idx);
@@ -308,7 +321,11 @@ var EkskulSeed = (function () {
             id: uid('attendance'), siswa_id: siswa.id, tanggal: hariLalu(mundur),
             status: status, jam_mulai: '16:00', jam_selesai: '18:00',
             alasan: status === 'Hadir' ? '' : status + ' (contoh)',
-            isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
+            diinput_oleh: pelatih ? pelatih.id : 'seed',
+            diinput_nama: pelatih ? pelatih.nama : '',
+            diinput_peran: 'pelatih',
+            pelatih_id: pelatih ? pelatih.id : '',
+            isDummy: true, dibuat_pada: waktu
           });
         });
       });
@@ -350,19 +367,61 @@ var EkskulSeed = (function () {
         }
       ];
       lomba.forEach(function (row) {
+        var pesertaIds = row.peserta.map(function (n) { return byName[n].id; });
+        var sxPertama = byName[row.peserta[0]];
+        var pelatih = pelatihUntuk(sekolahKeyDariId[pesertaIds[0]] || '', 0) ||
+          pelatihByKey['Hendra Gunawan'];
         matches.push({
           id: uid('matches'), nomor: row.nomor, tanggal: hariLalu(row.mundur),
           turnamen: row.turnamen, kategori: row.kategori, lawan: row.lawan,
           hasil: row.hasil,
-          siswa_ids: row.peserta.map(function (n) { return byName[n].id; }),
+          siswa_ids: pesertaIds,
           skor_sets: row.skor, catatan: 'Data contoh',
-          isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
+          diinput_oleh: pelatih ? pelatih.id : 'seed',
+          diinput_nama: pelatih ? pelatih.nama : '',
+          diinput_peran: 'pelatih',
+          pelatih_id: pelatih ? pelatih.id : '',
+          isDummy: true, dibuat_pada: waktu
         });
       });
       write('matches', matches);
 
+      /* --- Pendaftaran contoh yang MENUNGGU persetujuan --- */
+      var teachersM = read('teachers');
+      GURU_MENUNGGU.forEach(function (row) {
+        teachersM.push({
+          id: uid('teachers'), nama: row.nama, no_hp: row.no_hp,
+          sekolah_id: sekolahByKey[row.sekolah].id,
+          username: row.username,
+          password_hash: hashDemo.password_hash, password_salt: hashDemo.password_salt,
+          status: 'menunggu', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
+        });
+      });
+      write('teachers', teachersM);
+
+      var studentsM = read('students');
+      var maxBaru = 0;
+      studentsM.forEach(function (sx) {
+        var m = /^EKS-(\d+)$/.exec(String(sx.id_siswa || ''));
+        if (m) maxBaru = Math.max(maxBaru, Number(m[1]));
+      });
+      SISWA_MENUNGGU.forEach(function (row, i) {
+        studentsM.push({
+          id: uid('students'),
+          id_siswa: nextIdSiswa(maxBaru + i + 1),
+          nama: row.nama, kelas: row.kelas, jk: row.jk, usia: row.usia,
+          sekolah_id: sekolahByKey[row.sekolah].id,
+          username: row.username,
+          password_hash: hashSiswa.password_hash, password_salt: hashSiswa.password_salt,
+          status: 'menunggu', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
+        });
+      });
+      write('students', studentsM);
+      sinkronkanSeqSiswa();
+
       localStorage.setItem(FLAG_VERSI, '1');
       localStorage.setItem(FLAG_UP, '1');
+      localStorage.setItem(FLAG_UP4, '1');
       return { sudah: false, akun: daftarAkun(), ringkasan: ringkasanDummy() };
     });
   }
@@ -517,7 +576,110 @@ var EkskulSeed = (function () {
       });
 
       localStorage.setItem(FLAG_UP, '1');
-      return jumlah;
+
+      // ---- Tahap v4: absensi/pertandingan contoh diatribusikan ke pelatih
+      // dummy + tambah pendaftaran contoh yang menunggu persetujuan. ----
+      if (localStorage.getItem(FLAG_UP4) === '1') return jumlah;
+      return Promise.all([buatAkun('demo1234'), buatAkun('siswa1234')]).then(function (h) {
+        var hashDemo = h[0];
+        var hashSiswa = h[1];
+        var daftarCoach = read('coaches');
+        function cariCoach(nama) {
+          var out = null;
+          daftarCoach.forEach(function (c) {
+            if (c && c.nama === nama) out = c;
+          });
+          return out;
+        }
+        function sekolahDariSiswa(id) {
+          var sx = null;
+          read('students').forEach(function (x) {
+            if (x && x.id === id) sx = x;
+          });
+          return sx ? EkskulData.namaSekolah(sx.sekolah_id) : '';
+        }
+        function atribusi(r) {
+          var p = sekolahDariSiswa((r.siswa_ids || [])[0] || r.siswa_id).indexOf('Harapan') !== -1
+            ? cariCoach('Siska Ramadhani') : cariCoach('Hendra Gunawan');
+          if (!p) return false;
+          r.diinput_oleh = p.id;
+          r.diinput_nama = p.nama;
+          r.diinput_peran = 'pelatih';
+          r.pelatih_id = p.id;
+          r.isDummy = true;
+          jumlah++;
+          return true;
+        }
+        var att = read('attendance');
+        att.forEach(function (a) {
+          if (a && a.diinput_peran !== 'pelatih' && (a.isDummy === true || a.diinput_oleh === 'seed')) atribusi(a);
+        });
+        write('attendance', att);
+        var mt = read('matches');
+        mt.forEach(function (m) {
+          if (m && m.diinput_peran !== 'pelatih' && (m.isDummy === true || m.diinput_oleh === 'seed')) atribusi(m);
+        });
+        write('matches', mt);
+
+        // Pendaftaran contoh menunggu persetujuan (bila belum ada).
+        var namaSekolahDariKey = {};
+        SEKOLAH.forEach(function (row) {
+          namaSekolahDariKey[row.key] = row.nama;
+        });
+        function idSekolahKey(key) {
+          var out = null;
+          read('schools').forEach(function (sx) {
+            if (sx && sx.nama === namaSekolahDariKey[key]) out = sx.id;
+          });
+          return out;
+        }
+        var teachersU = read('teachers');
+        GURU_MENUNGGU.forEach(function (row) {
+          var ada = teachersU.some(function (t) {
+            return t && t.username === row.username;
+          });
+          var sid = idSekolahKey(row.sekolah);
+          if (ada || !sid) return;
+          teachersU.push({
+            id: uid('teachers'), nama: row.nama, no_hp: row.no_hp,
+            sekolah_id: sid,
+            username: row.username,
+            password_hash: hashDemo.password_hash, password_salt: hashDemo.password_salt,
+            status: 'menunggu', isDummy: true, diinput_oleh: 'seed', dibuat_pada: new Date().toISOString()
+          });
+          jumlah++;
+        });
+        write('teachers', teachersU);
+
+        var studentsU = read('students');
+        var maxBaru = 0;
+        studentsU.forEach(function (sx) {
+          var mm = /^EKS-(\d+)$/.exec(String(sx.id_siswa || ''));
+          if (mm) maxBaru = Math.max(maxBaru, Number(mm[1]));
+        });
+        SISWA_MENUNGGU.forEach(function (row, i) {
+          var ada = studentsU.some(function (sx) {
+            return sx && sx.username === row.username;
+          });
+          var sid = idSekolahKey(row.sekolah);
+          if (ada || !sid) return;
+          studentsU.push({
+            id: uid('students'),
+            id_siswa: nextIdSiswa(maxBaru + i + 1),
+            nama: row.nama, kelas: row.kelas, jk: row.jk, usia: row.usia,
+            sekolah_id: sid,
+            username: row.username,
+            password_hash: hashSiswa.password_hash, password_salt: hashSiswa.password_salt,
+            status: 'menunggu', isDummy: true, diinput_oleh: 'seed', dibuat_pada: new Date().toISOString()
+          });
+          jumlah++;
+        });
+        write('students', studentsU);
+        sinkronkanSeqSiswa();
+
+        localStorage.setItem(FLAG_UP4, '1');
+        return jumlah;
+      });
     });
   }
 

@@ -19,6 +19,17 @@ var EkskulPages = (function () {
       editingId: null
     },
     riwayatPelatih: { sekolah_id: '', siswa_id: '', dari: '', sampai: '' },
+    absensiPelatih: {
+      tanggal: '', sekolah_id: '', siswaIds: [], statusPerSiswa: {},
+      jam_mulai: '16:00', jam_selesai: '18:00', alasan: '', catatan: ''
+    },
+    riwayatAbsensiPelatih: { sekolah_id: '', siswa_id: '', status: '', dari: '', sampai: '' },
+    pertandinganPelatih: {
+      editId: null, tanggal: '', sekolah_id: '', siswaIds: [],
+      nomor: '', turnamen: '', kategori: '', kategoriLain: '', lawan: '', hasil: '', catatan: '', sets: []
+    },
+    riwayatPertandinganPelatih: { sekolah_id: '', siswa_id: '', turnamen: '', hasil: '', dari: '', sampai: '' },
+    pengelolaUser: { tab: 'sekolah', filterSiswa: { sekolah_id: '', kelas: '', status: '', cari: '' } },
     absensi: { tanggal: '', sekolah_id: '', siswaIds: [], statusPerSiswa: {}, jam_mulai: '16:00', jam_selesai: '18:00', alasan: '', catatan: '' },
     pertandingan: { editId: null },
     filterHome: { sekolah_id: '', siswa_id: '', dari: '', sampai: '' },
@@ -186,6 +197,14 @@ var EkskulPages = (function () {
     });
   }
 
+  // Pasang filter pada SEMUA baris filter dalam halaman (bisa lebih dari satu).
+  function bindFilterSemua(root, onChange) {
+    if (!root) return;
+    root.querySelectorAll('.filter-ekskul').forEach(function (box) {
+      bindFilter(box, onChange);
+    });
+  }
+
   /* =====================  PENILAIAN (SUPERADMIN)  ===================== */
 
   function pagePenilaian(root) {
@@ -288,7 +307,8 @@ var EkskulPages = (function () {
       }
       var rataPct = EkskulHitung.bulat(EkskulHitung.rata(persens), 1);
       return '<td>' + Utils.esc(Utils.fmtDate(a.tanggal)) + '</td>' +
-        '<td>' + Utils.esc(s ? s.nama : '-') + '<div class="small muted">' + Utils.esc(s ? (s.id_siswa || '') : '') + '</div></td>' +
+        '<td>' + Utils.esc(s ? s.nama : '-') + '<div class="small muted">' + Utils.esc(s ? (s.id_siswa || '') : '') + '</div>' +
+        (a.diinput_peran === 'pelatih' ? '<div class="small tanda-pelatih">Diinput oleh Pelatih ' + Utils.esc(a.diinput_nama || '-') + '</div>' : '') + '</td>' +
         '<td>' + Utils.esc(s ? EkskulData.namaSekolah(s.sekolah_id) : '-') + '</td>' +
         '<td class="align-center">' + (rataPct === null ? '—' : EkskulUI.pctBadge(rataPct)) + '</td>' +
         '<td class="align-right">' +
@@ -945,9 +965,761 @@ var EkskulPages = (function () {
     });
   }
 
+  /* =====================  INPUT ABSENSI (PELATIH)  ===================== */
+  // Sama dengan form absensi Superadmin, tetapi dibatasi sekolah tautan
+  // pelatih. Entri menyimpan "diinput oleh" (nama + peran) dan hanya bisa
+  // diubah/dihapus oleh pelatih yang menginputnya.
+
+  function hakPelatih(kunci) {
+    return typeof EkskulAuth === 'undefined' || !EkskulAuth || !EkskulAuth.hakPelatih || EkskulAuth.hakPelatih(kunci);
+  }
+
+  function pageAbsensiPelatih(root) {
+    if (!hakPelatih('absensi')) {
+      root.innerHTML = UI.pageHeader('Input Absensi', 'Fitur dinonaktifkan untuk akun Anda.') +
+        '<div class="card">' + UI.emptyState('Fitur Input Absensi dinonaktifkan oleh Superadmin.', 'alert') + '</div>';
+      return;
+    }
+    var st = state.absensiPelatih;
+    var s = session();
+    if (!st.tanggal) st.tanggal = Utils.todayISO();
+
+    var sekolahList = scopedSchools().filter(function (x) {
+      return x.status === 'aktif';
+    }).sort(function (a, b) {
+      return String(a.nama).localeCompare(String(b.nama));
+    });
+    if (!st.sekolah_id || !sekolahList.some(function (x) { return x.id === st.sekolah_id; })) {
+      st.sekolah_id = sekolahList.length ? sekolahList[0].id : '';
+    }
+    var siswaList = st.sekolah_id
+      ? EkskulStore.where('students', function (x) {
+        return x.sekolah_id === st.sekolah_id && x.status !== 'nonaktif';
+      })
+      : [];
+
+    var html = UI.pageHeader('Input Absensi', 'Tetapkan kehadiran per siswa pada satu tanggal latihan.') +
+      '<div class="card">' +
+      '<div class="card-title">' + UI.icon('calendar', 22) + 'Data Pertemuan</div>' +
+      '<div class="filter-ekskul cols-2">' +
+      '<div class="field"><label class="label" for="pa-tanggal">Tanggal <span class="req">*</span></label>' +
+      '<input class="input" type="date" id="pa-tanggal" value="' + Utils.esc(st.tanggal) + '"></div>' +
+      '<div class="field"><label class="label" for="pa-sekolah">Sekolah <span class="req">*</span></label>' +
+      '<select class="input" id="pa-sekolah"' + (sekolahList.length > 1 ? '' : ' disabled') + '>' +
+      sekolahList.map(function (x) {
+        return '<option value="' + Utils.esc(x.id) + '"' + (x.id === st.sekolah_id ? ' selected' : '') + '>' + Utils.esc(x.nama) + '</option>';
+      }).join('') +
+      '</select><div class="help">Hanya sekolah yang dilatih Anda.</div></div>' +
+      '</div>' +
+      '<div class="field"><label class="label">Siswa/Siswi <span class="req">*</span></label>' +
+      '<div class="flex gap-1 flex-wrap items-center mb-1">' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="pa-pilih-semua">Pilih semua</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="pa-hapus-pilihan">Hapus pilihan</button>' +
+      '<span class="small muted" id="pa-counter">' + st.siswaIds.length + ' siswa dipilih</span>' +
+      '</div>' +
+      '<p class="hint-kecil">Cari lalu centang siswa yang akan diabsen. Siswa berstatus tidak aktif tidak tampil.</p>' +
+      EkskulUI.pickerHtml({ id: 'pa-siswa', siswa: siswaList, selected: st.siswaIds, label: 'Pilih siswa/siswi' }) +
+      '</div></div>';
+
+    if (st.siswaIds.length) {
+      var perluAlasan = st.siswaIds.some(function (sid) {
+        var status = st.statusPerSiswa[sid] || 'Hadir';
+        return status === 'Izin' || status === 'Sakit';
+      });
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('check', 22) + 'Status Kehadiran</div>' +
+        '<div class="field"><label class="label" for="pa-status-default">Status untuk semua siswa terpilih</label>' +
+        '<select class="input" id="pa-status-default">' +
+        EkskulConfig.STATUS_KEHADIRAN.map(function (sx) {
+          return '<option value="' + Utils.esc(sx) + '">' + Utils.esc(sx) + '</option>';
+        }).join('') +
+        '</select><div class="help">Pilih status lalu tekan "Terapkan ke Semua", atau atur per siswa di bawah.</div></div>' +
+        '<button type="button" class="btn btn-secondary btn-sm mb-2" id="pa-terapkan">Terapkan ke Semua</button>' +
+        st.siswaIds.map(function (sid) {
+          var sx = EkskulStore.find('students', sid);
+          if (!sx) return '';
+          var current = st.statusPerSiswa[sid] || 'Hadir';
+          return '<div class="absensi-baris" data-pa-row="' + Utils.esc(sid) + '">' +
+            '<span class="nama">' + Utils.esc(sx.nama) + ' <span class="muted small">(' + Utils.esc(sx.id_siswa || '') + ')</span></span>' +
+            '<div class="status-pill-row">' +
+            EkskulConfig.STATUS_KEHADIRAN.map(function (status) {
+              return '<button type="button" class="status-pill' + (status === current ? ' active' : '') + '" data-pa-status="' + Utils.esc(status) + '">' + Utils.esc(status) + '</button>';
+            }).join('') +
+            '</div></div>';
+        }).join('') +
+        '<div class="form-grid cols-2 mt-2">' +
+        '<div class="field"><label class="label" for="pa-jam-mulai">Jam Mulai</label>' +
+        '<input class="input" type="time" id="pa-jam-mulai" value="' + Utils.esc(st.jam_mulai) + '"></div>' +
+        '<div class="field"><label class="label" for="pa-jam-selesai">Jam Selesai</label>' +
+        '<input class="input" type="time" id="pa-jam-selesai" value="' + Utils.esc(st.jam_selesai) + '"></div>' +
+        '</div>' +
+        '<div class="field" id="pa-alasan-box"' + (perluAlasan ? '' : ' hidden') + '>' +
+        '<label class="label" for="pa-alasan">Perizinan (alasan izin/sakit)</label>' +
+        '<input class="input" type="text" id="pa-alasan" value="' + Utils.esc(st.alasan) + '" placeholder="misal: izin keluarga / sakit demam"></div>' +
+        '<div class="field"><label class="label" for="pa-catatan">Catatan (opsional)</label>' +
+        '<textarea class="input" rows="2" id="pa-catatan" placeholder="Catatan pertemuan ini.">' + Utils.esc(st.catatan) + '</textarea></div>' +
+        '<div class="aksi-bawah">' +
+        '<button type="button" class="btn btn-block" id="pa-simpan">' + UI.icon('save', 18) + ' Simpan Absensi</button>' +
+        '<button type="button" class="btn btn-ghost btn-block mt-1" id="pa-batal">Batal</button>' +
+        '</div></div>';
+    }
+
+    // Ringkasan persentase kehadiran per siswa
+    var rekap = EkskulHitung.ringkasanAbsensi(scopedStudents(), state.riwayatAbsensiPelatih.dari, state.riwayatAbsensiPelatih.sampai);
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('chart', 22) + 'Persentase Kehadiran per Siswa</div>' +
+      (rekap.per_siswa.filter(function (r) { return r.total > 0; }).length
+        ? rekap.per_siswa.filter(function (r) { return r.total > 0; }).map(function (r) {
+          return EkskulUI.barPercent(r.siswa.nama + ' (' + (r.siswa.id_siswa || '') + ')', r.persen,
+            { gradeTampil: false, kosong: 'Belum ada data.' });
+        }).join('')
+        : '<p class="muted mb-0">Belum ada data absensi.</p>') +
+      '</div>';
+
+    // Riwayat absensi
+    var f = state.riwayatAbsensiPelatih;
+    var rowsData = EkskulStore.where('attendance', function (a) {
+      var sx = EkskulStore.find('students', a.siswa_id);
+      if (!sx) return false;
+      if ((s.sekolah_ids || []).indexOf(sx.sekolah_id) === -1) return false;
+      if (f.sekolah_id && sx.sekolah_id !== f.sekolah_id) return false;
+      if (f.siswa_id && a.siswa_id !== f.siswa_id) return false;
+      if (f.status && a.status !== f.status) return false;
+      if (f.dari && a.tanggal < f.dari) return false;
+      if (f.sampai && a.tanggal > f.sampai) return false;
+      return true;
+    }).sort(function (a, b) {
+      return a.tanggal < b.tanggal ? 1 : a.tanggal > b.tanggal ? -1 : 0;
+    });
+
+    var rows = rowsData.map(function (a) {
+      var sx = EkskulStore.find('students', a.siswa_id) || {};
+      var milikSendiri = a.diinput_oleh === s.userId;
+      return '<td>' + Utils.esc(Utils.fmtDate(a.tanggal)) + '</td>' +
+        '<td>' + Utils.esc(EkskulData.namaSekolah(sx.sekolah_id)) + '</td>' +
+        '<td><b>' + Utils.esc(sx.nama || '-') + '</b><div class="small muted">' + Utils.esc(sx.id_siswa || '') + '</div></td>' +
+        '<td class="align-center">' + UI.statusBadge(a.status) + '</td>' +
+        '<td class="small">' + Utils.esc((a.jam_mulai || '-') + ' - ' + (a.jam_selesai || '-')) + '</td>' +
+        '<td class="small">' + Utils.esc(a.alasan_izin || '-') + '</td>' +
+        '<td class="small">' + Utils.esc(a.catatan || '-') + '</td>' +
+        '<td class="align-right">' +
+        (milikSendiri
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-pa-edit="' + Utils.esc(a.id) + '">Edit</button> ' +
+          '<button type="button" class="btn btn-sm btn-danger" data-pa-hapus="' + Utils.esc(a.id) + '">Hapus</button>'
+          : '<span class="small muted">Diinput ' + Utils.esc(a.diinput_peran === 'pelatih' ? 'pelatih lain' : 'role lain') + '</span>') +
+        '</td>';
+    });
+
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('clipboard', 22) + 'Riwayat Absensi</div>' +
+      '<div class="filter-ekskul cols-4">' +
+      '<div class="field"><label class="label" for="pa-f-sekolah">Sekolah</label>' +
+      '<select class="input" id="pa-f-sekolah" data-filter="sekolah_id">' +
+      '<option value="">-- Semua sekolah --</option>' +
+      sekolahList.map(function (x) {
+        return '<option value="' + Utils.esc(x.id) + '"' + (x.id === f.sekolah_id ? ' selected' : '') + '>' + Utils.esc(x.nama) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><label class="label" for="pa-f-siswa">Siswa</label>' +
+      '<select class="input" id="pa-f-siswa" data-filter="siswa_id">' + siswaOptions(siswaList, f.siswa_id) + '</select></div>' +
+      '<div class="field"><label class="label" for="pa-f-status">Status</label>' +
+      '<select class="input" id="pa-f-status" data-filter="status">' +
+      '<option value="">-- Semua status --</option>' +
+      EkskulConfig.STATUS_KEHADIRAN.map(function (sx) {
+        return '<option value="' + Utils.esc(sx) + '"' + (f.status === sx ? ' selected' : '') + '>' + Utils.esc(sx) + '</option>';
+      }).join('') + '</select></div>' +
+      '</div>' +
+      '<div class="filter-ekskul cols-2">' + periodeHtml('pa-f', f.dari, f.sampai) + '</div>' +
+      UI.table([
+        { label: 'Tanggal' }, { label: 'Sekolah' }, { label: 'Siswa' }, { label: 'Status', align: 'center' },
+        { label: 'Jam' }, { label: 'Perizinan' }, { label: 'Catatan' }, { label: 'Aksi', align: 'right' }
+      ], rows, { empty: 'Belum ada absensi.' }) +
+      '</div>';
+
+    root.innerHTML = html;
+
+    var picker = EkskulUI.bindPicker('pa-siswa', function (ids) {
+      st.siswaIds = ids;
+      var counter = root.querySelector('#pa-counter');
+      if (counter) counter.textContent = ids.length + ' siswa dipilih';
+      pageAbsensiPelatih(root);
+    });
+
+    root.querySelector('#pa-tanggal').addEventListener('change', function (e) {
+      st.tanggal = e.target.value;
+      pageAbsensiPelatih(root);
+    });
+    root.querySelector('#pa-sekolah').addEventListener('change', function (e) {
+      st.sekolah_id = e.target.value;
+      st.siswaIds = [];
+      st.statusPerSiswa = {};
+      pageAbsensiPelatih(root);
+    });
+
+    var pilihSemua = root.querySelector('#pa-pilih-semua');
+    if (pilihSemua) {
+      pilihSemua.addEventListener('click', function () {
+        var boxes = root.querySelectorAll('.picker[data-picker="pa-siswa"] input[type="checkbox"]');
+        var ids = [];
+        boxes.forEach(function (box) {
+          box.checked = true;
+          ids.push(box.value);
+        });
+        st.siswaIds = ids;
+        pageAbsensiPelatih(root);
+      });
+    }
+    var hapusPilihan = root.querySelector('#pa-hapus-pilihan');
+    if (hapusPilihan) {
+      hapusPilihan.addEventListener('click', function () {
+        st.siswaIds = [];
+        st.statusPerSiswa = {};
+        pageAbsensiPelatih(root);
+      });
+    }
+
+    var terapkan = root.querySelector('#pa-terapkan');
+    if (terapkan) {
+      terapkan.addEventListener('click', function () {
+        var val = root.querySelector('#pa-status-default').value;
+        st.siswaIds.forEach(function (sid) {
+          st.statusPerSiswa[sid] = val;
+        });
+        pageAbsensiPelatih(root);
+      });
+    }
+
+    root.querySelectorAll('[data-pa-row]').forEach(function (row) {
+      row.addEventListener('click', function (e) {
+        var pill = e.target.closest ? e.target.closest('[data-pa-status]') : null;
+        if (!pill) return;
+        var sid = row.getAttribute('data-pa-row');
+        st.statusPerSiswa[sid] = pill.getAttribute('data-pa-status');
+        row.querySelectorAll('[data-pa-status]').forEach(function (b) {
+          b.classList.toggle('active', b === pill);
+        });
+        var perlu = st.siswaIds.some(function (x) {
+          var status = st.statusPerSiswa[x] || 'Hadir';
+          return status === 'Izin' || status === 'Sakit';
+        });
+        var boxAlasan = root.querySelector('#pa-alasan-box');
+        if (boxAlasan) boxAlasan.hidden = !perlu;
+      });
+    });
+
+    var jamMulai = root.querySelector('#pa-jam-mulai');
+    if (jamMulai) jamMulai.addEventListener('change', function (e) { st.jam_mulai = e.target.value; });
+    var jamSelesai = root.querySelector('#pa-jam-selesai');
+    if (jamSelesai) jamSelesai.addEventListener('change', function (e) { st.jam_selesai = e.target.value; });
+    var alasanInput = root.querySelector('#pa-alasan');
+    if (alasanInput) alasanInput.addEventListener('input', function (e) { st.alasan = e.target.value; });
+    var catatanInput = root.querySelector('#pa-catatan');
+    if (catatanInput) catatanInput.addEventListener('input', function (e) { st.catatan = e.target.value; });
+
+    var batal = root.querySelector('#pa-batal');
+    if (batal) {
+      batal.addEventListener('click', function () {
+        st.siswaIds = [];
+        st.statusPerSiswa = {};
+        st.alasan = '';
+        st.catatan = '';
+        pageAbsensiPelatih(root);
+      });
+    }
+
+    var simpanBtn = root.querySelector('#pa-simpan');
+    if (simpanBtn) {
+      simpanBtn.addEventListener('click', UI.preventDouble(function () {
+        if (!st.tanggal) {
+          Utils.toast('Tanggal wajib diisi.', 'danger');
+          return;
+        }
+        if (!st.siswaIds.length) {
+          Utils.toast('Pilih minimal satu siswa terlebih dahulu.', 'danger');
+          return;
+        }
+        var tersimpan = 0;
+        var diperbarui = 0;
+        st.siswaIds.forEach(function (sid) {
+          var status = st.statusPerSiswa[sid] || 'Hadir';
+          var payload = {
+            status: status,
+            jam_mulai: st.jam_mulai || '',
+            jam_selesai: st.jam_selesai || '',
+            alasan_izin: (status === 'Izin' || status === 'Sakit') ? (st.alasan || '') : '',
+            catatan: st.catatan || '',
+            diinput_oleh: s.userId || '',
+            diinput_nama: s.nama || '',
+            diinput_peran: 'pelatih'
+          };
+          var existing = EkskulStore.findOne('attendance', function (a) {
+            return a.siswa_id === sid && a.tanggal === st.tanggal;
+          });
+          if (existing) {
+            EkskulStore.update('attendance', existing.id, payload);
+            diperbarui++;
+          } else {
+            EkskulStore.insert('attendance', Object.assign({
+              siswa_id: sid,
+              tanggal: st.tanggal
+            }, payload));
+            tersimpan++;
+          }
+        });
+        Utils.toast('Absensi tersimpan: ' + tersimpan + ' baru, ' + diperbarui + ' diperbarui.', 'success');
+        st.siswaIds = [];
+        st.statusPerSiswa = {};
+        st.alasan = '';
+        st.catatan = '';
+        pageAbsensiPelatih(root);
+      }));
+    }
+
+    bindFilterSemua(root, function (key, value) {
+      f[key] = value;
+      if (key === 'sekolah_id') f.siswa_id = '';
+      pageAbsensiPelatih(root);
+    });
+
+    root.querySelectorAll('[data-pa-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var a = EkskulStore.find('attendance', btn.getAttribute('data-pa-edit'));
+        if (!a) return;
+        var sx = EkskulStore.find('students', a.siswa_id);
+        st.tanggal = a.tanggal;
+        st.sekolah_id = sx ? sx.sekolah_id : '';
+        st.siswaIds = [a.siswa_id];
+        st.statusPerSiswa = {};
+        st.statusPerSiswa[a.siswa_id] = a.status || 'Hadir';
+        st.jam_mulai = a.jam_mulai || '16:00';
+        st.jam_selesai = a.jam_selesai || '18:00';
+        st.alasan = a.alasan_izin || '';
+        st.catatan = a.catatan || '';
+        pageAbsensiPelatih(root);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    root.querySelectorAll('[data-pa-hapus]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        UI.confirmDialog('Hapus absensi ini? Data yang dihapus tidak bisa dikembalikan.', 'Konfirmasi Hapus').then(function (ok) {
+          if (!ok) return;
+          EkskulStore.remove('attendance', btn.getAttribute('data-pa-hapus'));
+          Utils.toast('Absensi dihapus.', 'success');
+          pageAbsensiPelatih(root);
+        });
+      });
+    });
+  }
+
+  /* =====================  INPUT PERTANDINGAN (PELATIH)  ===================== */
+
+  function konsistenDenganHasil(sets, hasil) {
+    var menang = 0;
+    var kalah = 0;
+    for (var i = 0; i < sets.length; i++) {
+      var p = String(sets[i] || '').split('-');
+      var a = Number(p[0]);
+      var b = Number(p[1]);
+      if (a > b) menang++;
+      else kalah++;
+    }
+    if (hasil === 'Menang') return menang > kalah;
+    return kalah > menang;
+  }
+
+  function pagePertandinganPelatih(root) {
+    if (!hakPelatih('pertandingan')) {
+      root.innerHTML = UI.pageHeader('Input Pertandingan', 'Fitur dinonaktifkan untuk akun Anda.') +
+        '<div class="card">' + UI.emptyState('Fitur Input Pertandingan dinonaktifkan oleh Superadmin.', 'alert') + '</div>';
+      return;
+    }
+    var st = state.pertandinganPelatih;
+    var s = session();
+    if (!st.tanggal) st.tanggal = Utils.todayISO();
+    if (!st.sets.length) st.sets = [''];
+
+    var sekolahList = scopedSchools().filter(function (x) {
+      return x.status === 'aktif';
+    }).sort(function (a, b) {
+      return String(a.nama).localeCompare(String(b.nama));
+    });
+    if (!st.sekolah_id || !sekolahList.some(function (x) { return x.id === st.sekolah_id; })) {
+      st.sekolah_id = sekolahList.length ? sekolahList[0].id : '';
+    }
+    var siswaList = st.sekolah_id
+      ? EkskulStore.where('students', function (x) {
+        return x.sekolah_id === st.sekolah_id && x.status !== 'nonaktif';
+      })
+      : [];
+    var kategoriList = EkskulData.categories();
+
+    var editing = st.editId ? EkskulStore.find('matches', st.editId) : null;
+
+    var html = UI.pageHeader('Input Pertandingan', 'Catat hasil pertandingan siswa binaan Anda.') +
+      '<div class="card">' +
+      '<div class="card-title">' + UI.icon('trophy', 22) + 'Data Pertandingan</div>' +
+      '<div class="filter-ekskul cols-2">' +
+      '<div class="field"><label class="label" for="ptp-nomor">Nomor Pertandingan <span class="req">*</span></label>' +
+      '<input class="input" type="text" id="ptp-nomor" value="' + Utils.esc(st.nomor) + '" placeholder="contoh: TP-001">' +
+      '<div class="field-error" id="ptp-nomor-err"></div></div>' +
+      '<div class="field"><label class="label" for="ptp-tanggal">Tanggal Pertandingan <span class="req">*</span></label>' +
+      '<input class="input" type="date" id="ptp-tanggal" value="' + Utils.esc(st.tanggal) + '">' +
+      '<div class="field-error" id="ptp-tanggal-err"></div></div>' +
+      '</div>' +
+      '<div class="filter-ekskul cols-2">' +
+      '<div class="field"><label class="label" for="ptp-turnamen">Turnamen <span class="req">*</span></label>' +
+      '<input class="input" type="text" id="ptp-turnamen" value="' + Utils.esc(st.turnamen) + '" placeholder="nama turnamen">' +
+      '<div class="field-error" id="ptp-turnamen-err"></div></div>' +
+      '<div class="field"><label class="label" for="ptp-kategori">Kategori Pertandingan <span class="req">*</span></label>' +
+      '<select class="input" id="ptp-kategori">' +
+      '<option value="">-- Pilih kategori --</option>' +
+      kategoriList.map(function (k) {
+        return '<option value="' + Utils.esc(k.nama) + '"' + (st.kategori === k.nama ? ' selected' : '') + '>' + Utils.esc(k.nama) + '</option>';
+      }).join('') +
+      '<option value="__lainnya"' + (st.kategori === '__lainnya' ? ' selected' : '') + '>Lainnya...</option>' +
+      '</select>' +
+      '<div class="field-error" id="ptp-kategori-err"></div></div>' +
+      '</div>' +
+      (st.kategori === '__lainnya'
+        ? '<div class="field"><label class="label" for="ptp-kategori-lain">Nama Kategori Baru <span class="req">*</span></label>' +
+        '<input class="input" type="text" id="ptp-kategori-lain" value="' + Utils.esc(st.kategoriLain) + '" placeholder="misal: Ganda Campuran">' +
+        '<div class="help">Kategori baru tersimpan untuk dipakai ulang.</div>' +
+        '<div class="field-error" id="ptp-kategori-lain-err"></div></div>'
+        : '') +
+      '<div class="filter-ekskul cols-2">' +
+      '<div class="field"><label class="label" for="ptp-lawan">Lawan <span class="req">*</span></label>' +
+      '<input class="input" type="text" id="ptp-lawan" value="' + Utils.esc(st.lawan) + '" placeholder="nama lawan/klub">' +
+      '<div class="field-error" id="ptp-lawan-err"></div></div>' +
+      '<div class="field"><label class="label" for="ptp-hasil">Hasil <span class="req">*</span></label>' +
+      '<select class="input" id="ptp-hasil">' +
+      '<option value="">-- Pilih hasil --</option>' +
+      EkskulConfig.HASIL.map(function (h) {
+        return '<option value="' + Utils.esc(h) + '"' + (st.hasil === h ? ' selected' : '') + '>' + Utils.esc(h) + '</option>';
+      }).join('') + '</select>' +
+      '<div class="field-error" id="ptp-hasil-err"></div></div>' +
+      '</div>' +
+      '<div class="field"><label class="label">Atlet <span class="req">*</span></label>' +
+      '<p class="hint-kecil">Pilih 1 siswa (tunggal) atau 2 siswa (ganda) dari sekolah tautan Anda.</p>' +
+      EkskulUI.pickerHtml({ id: 'ptp-siswa', siswa: siswaList, selected: st.siswaIds, label: 'Pilih atlet' }) +
+      '<div class="field-error" id="ptp-atlet-err"></div></div>' +
+      '<div class="field"><label class="label">Skor per Set <span class="req">*</span></label>' +
+      '<p class="hint-kecil">Format angka-angka seperti 21-18 (skor kita di depan). Skor harus konsisten dengan hasil.</p>' +
+      '<div id="ptp-sets">' +
+      st.sets.map(function (v, i) {
+        return '<div class="flex gap-1 items-center mb-1" data-set-row>' +
+          '<input class="input" type="text" data-set-value placeholder="21-18" value="' + Utils.esc(v) + '" style="max-width:140px">' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-set-hapus="' + i + '">Hapus</button>' +
+          '</div>';
+      }).join('') + '</div>' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="ptp-tambah-set">' + UI.icon('plus', 18) + ' Tambah Set</button>' +
+      '<div class="field-error" id="ptp-sets-err"></div></div>' +
+      '<div class="field"><label class="label" for="ptp-catatan">Catatan (opsional)</label>' +
+      '<textarea class="input" rows="2" id="ptp-catatan" placeholder="Catatan pertandingan.">' + Utils.esc(st.catatan) + '</textarea></div>' +
+      '<div class="aksi-bawah">' +
+      '<button type="button" class="btn btn-block" id="ptp-simpan">' + UI.icon('save', 18) + (editing ? ' Perbarui Pertandingan' : ' Simpan Pertandingan') + '</button>' +
+      (editing ? '<button type="button" class="btn btn-ghost btn-block mt-1" id="ptp-batal-edit">Batalkan Mode Edit</button>' : '') +
+      '</div></div>';
+
+    // Riwayat result pertandingan
+    var f = state.riwayatPertandinganPelatih;
+    var rowsData = EkskulStore.where('matches', function (m) {
+      var peserta = (m.siswa_ids || []).map(function (id) {
+        return EkskulStore.find('students', id);
+      }).filter(Boolean);
+      if (!peserta.length) return false;
+      var dalam = peserta.some(function (sx) {
+        return (s.sekolah_ids || []).indexOf(sx.sekolah_id) !== -1;
+      });
+      if (!dalam) return false;
+      if (f.sekolah_id && !peserta.some(function (sx) { return sx.sekolah_id === f.sekolah_id; })) return false;
+      if (f.siswa_id && (m.siswa_ids || []).indexOf(f.siswa_id) === -1) return false;
+      if (f.turnamen && String(m.turnamen || '').toLowerCase().indexOf(f.turnamen.toLowerCase()) === -1) return false;
+      if (f.hasil && m.hasil !== f.hasil) return false;
+      if (f.dari && m.tanggal < f.dari) return false;
+      if (f.sampai && m.tanggal > f.sampai) return false;
+      return true;
+    }).sort(function (a, b) {
+      return a.tanggal < b.tanggal ? 1 : a.tanggal > b.tanggal ? -1 : 0;
+    });
+    var menang = rowsData.filter(function (m) { return m.hasil === 'Menang'; }).length;
+    var rasio = rowsData.length ? Math.round(menang / rowsData.length * 100) : null;
+
+    var rows = rowsData.map(function (m) {
+      var atlet = (m.siswa_ids || []).map(function (id) {
+        var sx = EkskulStore.find('students', id);
+        return sx ? sx.nama : '-';
+      }).join(' & ');
+      var milikSendiri = m.diinput_oleh === s.userId;
+      return '<td>' + Utils.esc(m.nomor || '-') + '</td>' +
+        '<td>' + Utils.esc(Utils.fmtDate(m.tanggal)) + '</td>' +
+        '<td>' + Utils.esc(m.turnamen || '-') + '</td>' +
+        '<td>' + Utils.esc(m.kategori || '-') + '</td>' +
+        '<td>' + Utils.esc(m.lawan || '-') + '</td>' +
+        '<td class="align-center">' + UI.statusBadge(m.hasil) + '</td>' +
+        '<td class="small">' + Utils.esc(atlet) + '</td>' +
+        '<td class="small">' + Utils.esc((m.skor_sets || []).join(', ') || '-') + '</td>' +
+        '<td class="align-right">' +
+        (milikSendiri
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-ptp-edit="' + Utils.esc(m.id) + '">Edit</button> ' +
+          '<button type="button" class="btn btn-sm btn-danger" data-ptp-hapus="' + Utils.esc(m.id) + '">Hapus</button>'
+          : '<span class="small muted">Diinput ' + Utils.esc(m.diinput_peran === 'pelatih' ? 'pelatih lain' : 'role lain') + '</span>') +
+        '</td>';
+    });
+
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('chart', 22) + 'Ringkasan Pertandingan</div>' +
+      '<div class="kpi-grid">' +
+      '<div class="kpi-card"><div class="kpi-angka">' + rowsData.length + '</div><div class="kpi-label">Jumlah Pertandingan</div></div>' +
+      '<div class="kpi-card"><div class="kpi-angka">' + menang + '</div><div class="kpi-label">Menang</div></div>' +
+      '<div class="kpi-card accent"><div class="kpi-angka">' + (rasio === null ? '-' : rasio + '%') + '</div><div class="kpi-label">Rasio Menang</div></div>' +
+      '</div></div>';
+
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('trophy', 22) + 'Riwayat Result Pertandingan</div>' +
+      '<div class="filter-ekskul cols-3">' +
+      '<div class="field"><label class="label" for="ptp-f-sekolah">Sekolah</label>' +
+      '<select class="input" id="ptp-f-sekolah" data-filter="sekolah_id">' +
+      '<option value="">-- Semua sekolah --</option>' +
+      sekolahList.map(function (x) {
+        return '<option value="' + Utils.esc(x.id) + '"' + (x.id === f.sekolah_id ? ' selected' : '') + '>' + Utils.esc(x.nama) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><label class="label" for="ptp-f-siswa">Siswa</label>' +
+      '<select class="input" id="ptp-f-siswa" data-filter="siswa_id">' + siswaOptions(siswaList, f.siswa_id) + '</select></div>' +
+      '<div class="field"><label class="label" for="ptp-f-turnamen">Turnamen</label>' +
+      '<input class="input" type="search" id="ptp-f-turnamen" data-filter="turnamen" value="' + Utils.esc(f.turnamen) + '" placeholder="cari turnamen..."></div>' +
+      '</div>' +
+      '<div class="filter-ekskul cols-3">' +
+      '<div class="field"><label class="label" for="ptp-f-hasil">Hasil</label>' +
+      '<select class="input" id="ptp-f-hasil" data-filter="hasil">' +
+      '<option value="">-- Semua hasil --</option>' +
+      EkskulConfig.HASIL.map(function (h) {
+        return '<option value="' + Utils.esc(h) + '"' + (f.hasil === h ? ' selected' : '') + '>' + Utils.esc(h) + '</option>';
+      }).join('') + '</select></div>' +
+      periodeHtml('ptp-f', f.dari, f.sampai) +
+      '</div>' +
+      UI.table([
+        { label: 'No.' }, { label: 'Tanggal' }, { label: 'Turnamen' }, { label: 'Kategori' }, { label: 'Lawan' },
+        { label: 'Hasil', align: 'center' }, { label: 'Atlet' }, { label: 'Skor' }, { label: 'Aksi', align: 'right' }
+      ], rows, { empty: 'Belum ada result pertandingan.' }) +
+      '</div>';
+
+    root.innerHTML = html;
+
+    EkskulUI.bindPicker('ptp-siswa', function (ids) {
+      st.siswaIds = ids;
+      pagePertandinganPelatih(root);
+    });
+
+    function setField(id, key, e) {
+      var el = root.querySelector(id);
+      if (el) el.addEventListener('input', function (ev) { st[key] = ev.target.value; });
+    }
+    setField('#ptp-nomor', 'nomor');
+    setField('#ptp-turnamen', 'turnamen');
+    setField('#ptp-lawan', 'lawan');
+    setField('#ptp-catatan', 'catatan');
+    setField('#ptp-kategori-lain', 'kategoriLain');
+    var tgl = root.querySelector('#ptp-tanggal');
+    if (tgl) tgl.addEventListener('change', function (e) { st.tanggal = e.target.value; });
+    var hasilEl = root.querySelector('#ptp-hasil');
+    if (hasilEl) hasilEl.addEventListener('change', function (e) { st.hasil = e.target.value; });
+    var katEl = root.querySelector('#ptp-kategori');
+    if (katEl) {
+      katEl.addEventListener('change', function (e) {
+        st.kategori = e.target.value;
+        pagePertandinganPelatih(root);
+      });
+    }
+
+    var tambahSet = root.querySelector('#ptp-tambah-set');
+    if (tambahSet) {
+      tambahSet.addEventListener('click', function () {
+        kumpulkanSet(root);
+        st.sets.push('');
+        pagePertandinganPelatih(root);
+      });
+    }
+    root.querySelectorAll('[data-set-hapus]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        kumpulkanSet(root);
+        var i = Number(btn.getAttribute('data-set-hapus'));
+        st.sets.splice(i, 1);
+        if (!st.sets.length) st.sets = [''];
+        pagePertandinganPelatih(root);
+      });
+    });
+
+    var batalEdit = root.querySelector('#ptp-batal-edit');
+    if (batalEdit) {
+      batalEdit.addEventListener('click', function () {
+        resetPertandinganPelatih();
+        pagePertandinganPelatih(root);
+      });
+    }
+
+    var simpanBtn = root.querySelector('#ptp-simpan');
+    if (simpanBtn) {
+      simpanBtn.addEventListener('click', UI.preventDouble(function () {
+        kumpulkanSet(root);
+        root.querySelectorAll('.field-error').forEach(function (e2) { e2.textContent = ''; });
+        var galat = 0;
+        function err(id, pesan) {
+          var slot = root.querySelector('#' + id + '-err');
+          if (slot) slot.textContent = pesan;
+          galat++;
+        }
+        if (!String(st.nomor || '').trim()) err('ptp-nomor', 'Nomor pertandingan wajib diisi.');
+        if (!st.tanggal) err('ptp-tanggal', 'Tanggal pertandingan wajib diisi.');
+        if (!String(st.turnamen || '').trim()) err('ptp-turnamen', 'Turnamen wajib diisi.');
+        var namaKategori = st.kategori;
+        if (st.kategori === '__lainnya') {
+          namaKategori = String(st.kategoriLain || '').trim();
+          if (!namaKategori) err('ptp-kategori-lain', 'Nama kategori wajib diisi.');
+        } else if (!st.kategori) {
+          err('ptp-kategori', 'Kategori pertandingan wajib dipilih.');
+        }
+        if (!String(st.lawan || '').trim()) err('ptp-lawan', 'Lawan wajib diisi.');
+        if (!st.hasil) err('ptp-hasil', 'Hasil wajib dipilih.');
+        if (!st.siswaIds.length) err('ptp-atlet', 'Pilih minimal satu atlet.');
+        else if (st.kategori && st.kategori.toLowerCase().indexOf('ganda') !== -1 && st.siswaIds.length !== 2) {
+          err('ptp-atlet', 'Kategori ganda membutuhkan tepat 2 atlet.');
+        }
+        var setsValid = [];
+        var salahFormat = false;
+        st.sets.forEach(function (v) {
+          var t = String(v || '').trim();
+          if (!t) return;
+          var m = /^(\d{1,3})\s*-\s*(\d{1,3})$/.exec(t);
+          if (!m) {
+            salahFormat = true;
+            return;
+          }
+          if (Number(m[1]) === Number(m[2])) {
+            salahFormat = true;
+            return;
+          }
+          setsValid.push(Number(m[1]) + '-' + Number(m[2]));
+        });
+        if (salahFormat) err('ptp-sets', 'Format skor salah (contoh: 21-18) atau skor seri.');
+        else if (!setsValid.length) err('ptp-sets', 'Isi minimal satu skor set.');
+        else if (st.hasil && !konsistenDenganHasil(setsValid, st.hasil)) {
+          err('ptp-sets', 'Skor per set tidak konsisten dengan hasil "' + st.hasil + '".');
+        }
+        if (galat) {
+          Utils.toast('Periksa kembali isian yang ditandai.', 'danger');
+          return;
+        }
+
+        if (st.kategori === '__lainnya') {
+          var ada = EkskulStore.findOne('categories', function (c) {
+            return String(c.nama).toLowerCase() === namaKategori.toLowerCase();
+          });
+          if (ada) {
+            if (ada.aktif === false) EkskulStore.update('categories', ada.id, { aktif: true });
+          } else {
+            EkskulStore.insert('categories', { nama: namaKategori, aktif: true });
+          }
+        }
+
+        var payload = {
+          nomor: String(st.nomor).trim(),
+          tanggal: st.tanggal,
+          turnamen: String(st.turnamen).trim(),
+          kategori: namaKategori,
+          lawan: String(st.lawan).trim(),
+          hasil: st.hasil,
+          siswa_ids: st.siswaIds.slice(),
+          skor_sets: setsValid,
+          catatan: st.catatan || '',
+          diinput_oleh: s.userId || '',
+          diinput_nama: s.nama || '',
+          diinput_peran: 'pelatih'
+        };
+        if (st.editId) {
+          EkskulStore.update('matches', st.editId, payload);
+          Utils.toast('Result pertandingan diperbarui.', 'success');
+        } else {
+          EkskulStore.insert('matches', payload);
+          Utils.toast('Result pertandingan tersimpan.', 'success');
+        }
+        resetPertandinganPelatih();
+        pagePertandinganPelatih(root);
+      }));
+    }
+
+    bindFilterSemua(root, function (key, value) {
+      f[key] = value;
+      if (key === 'sekolah_id') f.siswa_id = '';
+      pagePertandinganPelatih(root);
+    });
+
+    root.querySelectorAll('[data-ptp-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var m = EkskulStore.find('matches', btn.getAttribute('data-ptp-edit'));
+        if (!m) return;
+        var sx = EkskulStore.find('students', (m.siswa_ids || [])[0]);
+        st.editId = m.id;
+        st.nomor = m.nomor || '';
+        st.tanggal = m.tanggal || Utils.todayISO();
+        st.turnamen = m.turnamen || '';
+        var katAda = EkskulStore.findOne('categories', function (c) {
+          return c.nama === m.kategori;
+        });
+        st.kategori = katAda ? m.kategori : '__lainnya';
+        st.kategoriLain = katAda ? '' : (m.kategori || '');
+        st.lawan = m.lawan || '';
+        st.hasil = m.hasil || '';
+        st.siswaIds = (m.siswa_ids || []).slice();
+        st.sets = (m.skor_sets || []).slice();
+        if (!st.sets.length) st.sets = [''];
+        st.catatan = m.catatan || '';
+        st.sekolah_id = sx ? sx.sekolah_id : st.sekolah_id;
+        pagePertandinganPelatih(root);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    root.querySelectorAll('[data-ptp-hapus]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        UI.confirmDialog('Hapus result pertandingan ini? Data yang dihapus tidak bisa dikembalikan.', 'Konfirmasi Hapus').then(function (ok) {
+          if (!ok) return;
+          EkskulStore.remove('matches', btn.getAttribute('data-ptp-hapus'));
+          Utils.toast('Result pertandingan dihapus.', 'success');
+          pagePertandinganPelatih(root);
+        });
+      });
+    });
+  }
+
+  function kumpulkanSet(root) {
+    var st = state.pertandinganPelatih;
+    var vals = [];
+    root.querySelectorAll('[data-set-value]').forEach(function (inp) {
+      vals.push(inp.value);
+    });
+    if (vals.length) st.sets = vals;
+  }
+
+  function resetPertandinganPelatih() {
+    var st = state.pertandinganPelatih;
+    st.editId = null;
+    st.nomor = '';
+    st.turnamen = '';
+    st.kategori = '';
+    st.kategoriLain = '';
+    st.lawan = '';
+    st.hasil = '';
+    st.catatan = '';
+    st.siswaIds = [];
+    st.sets = [''];
+  }
+
   /* =====================  ABSENSI (SUPERADMIN)  ===================== */
 
   function pageAbsensi(root) {
+    if (isPelatih()) {
+      return pageAbsensiPelatih(root);
+    }
     if (!isSuperadmin()) {
       return pageAbsensiView(root);
     }
@@ -1029,7 +1801,8 @@ var EkskulPages = (function () {
     var rows = riwayat.map(function (a) {
       var s = EkskulStore.find('students', a.siswa_id);
       return '<td>' + Utils.esc(Utils.fmtDate(a.tanggal)) + '</td>' +
-        '<td>' + Utils.esc(s ? s.nama : '-') + '<div class="small muted">' + Utils.esc(s ? (s.id_siswa || '') : '') + '</div></td>' +
+        '<td>' + Utils.esc(s ? s.nama : '-') + '<div class="small muted">' + Utils.esc(s ? (s.id_siswa || '') : '') + '</div>' +
+        (a.diinput_peran === 'pelatih' ? '<div class="small tanda-pelatih">Diinput oleh Pelatih ' + Utils.esc(a.diinput_nama || '-') + '</div>' : '') + '</td>' +
         '<td>' + Utils.esc(s ? EkskulData.namaSekolah(s.sekolah_id) : '-') + '</td>' +
         '<td class="align-center">' + UI.statusBadge(a.status) + '</td>' +
         '<td>' + Utils.esc((a.jam_mulai || '-') + ' - ' + (a.jam_selesai || '-')) + '</td>' +
@@ -1197,6 +1970,9 @@ var EkskulPages = (function () {
   }
 
   function pagePertandingan(root) {
+    if (isPelatih()) {
+      return pagePertandinganPelatih(root);
+    }
     if (!isSuperadmin()) {
       return pagePertandinganView(root);
     }
@@ -1282,7 +2058,8 @@ var EkskulPages = (function () {
         '<td>' + Utils.esc(m.kategori) + '</td>' +
         '<td>' + Utils.esc(m.lawan) + '</td>' +
         '<td class="align-center">' + UI.statusBadge(m.hasil) + '</td>' +
-        '<td>' + Utils.esc(atlet) + '</td>' +
+        '<td>' + Utils.esc(atlet) +
+        (m.diinput_peran === 'pelatih' ? '<div class="small tanda-pelatih">Diinput oleh Pelatih ' + Utils.esc(m.diinput_nama || '-') + '</div>' : '') + '</td>' +
         '<td>' + (m.skor_sets || []).map(function (s) {
           return '<span class="set-skor">' + Utils.esc(s) + '</span>';
         }).join('') + '</td>' +
@@ -1757,9 +2534,10 @@ var EkskulPages = (function () {
     });
   }
 
-  function modalFormGuru(existing, onDone) {
+  function modalFormGuru(existing, onDone, opsi) {
+    opsi = opsi || {};
     var sekolahList = EkskulStore.where('schools', function (s) {
-      return s.status === 'aktif';
+      return s.status === 'aktif' && (!opsi.sekolahIds || opsi.sekolahIds.indexOf(s.id) !== -1);
     });
     var body = '<div class="field"><label class="label" for="gr-nama">Nama Guru <span class="req">*</span></label>' +
       '<input class="input" type="text" id="gr-nama" value="' + Utils.esc(existing ? existing.nama : '') + '"></div>' +
@@ -1798,6 +2576,10 @@ var EkskulPages = (function () {
         err.textContent = 'Semua kolom wajib diisi.';
         return;
       }
+      if (opsi.sekolahIds && opsi.sekolahIds.indexOf(sekolahId) === -1) {
+        err.textContent = 'Sekolah di luar tautan Anda tidak dapat dipilih.';
+        return;
+      }
       if (!existing) {
         var password = host.querySelector('#gr-password').value;
         if (password.length < 6) {
@@ -1819,6 +2601,7 @@ var EkskulPages = (function () {
             password_salt: salt,
             status: 'aktif'
           });
+          EkskulData.catatAktivitas('Tambah guru', nama, 'sekolah: ' + EkskulData.namaSekolah(sekolahId));
           Utils.toast('Akun guru dibuat.', 'success');
           UI.closeModal('modal-form-guru');
           if (onDone) onDone();
@@ -1832,6 +2615,7 @@ var EkskulPages = (function () {
           nama: nama, no_hp: noHp, sekolah_id: sekolahId,
           username: EkskulAuth.normalizeUsername(username)
         });
+        EkskulData.catatAktivitas('Edit guru', nama, 'sekolah: ' + EkskulData.namaSekolah(sekolahId));
         Utils.toast('Akun guru diperbarui.', 'success');
         UI.closeModal('modal-form-guru');
         if (onDone) onDone();
@@ -1854,6 +2638,7 @@ var EkskulPages = (function () {
         '<td>' + Utils.esc(punyaAkun ? c.username : '-') + '</td>' +
         '<td class="align-center">' + statusTampil + '</td>' +
         '<td class="align-right">' +
+        '<button type="button" class="btn btn-sm" data-hak-pelatih="' + Utils.esc(c.id) + '">Hak Akses</button> ' +
         '<button type="button" class="btn btn-sm btn-secondary" data-edit-pelatih="' + Utils.esc(c.id) + '">Edit</button> ' +
         (punyaAkun
           ? '<button type="button" class="btn btn-sm btn-secondary" data-toggle-pelatih="' + Utils.esc(c.id) + '">' +
@@ -1876,6 +2661,13 @@ var EkskulPages = (function () {
   function bindTabPelatih(root) {
     var tambah = root.querySelector('[data-tambah-pelatih]');
     if (tambah) tambah.addEventListener('click', function () { modalFormPelatih(null, function () { refreshAktif(root); }); });
+    root.querySelectorAll('[data-hak-pelatih]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        modalHakAksesPelatih(EkskulStore.find('coaches', btn.getAttribute('data-hak-pelatih')), function () {
+          refreshAktif(root);
+        });
+      });
+    });
     root.querySelectorAll('[data-edit-pelatih]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         modalFormPelatih(EkskulStore.find('coaches', btn.getAttribute('data-edit-pelatih')), function () { refreshAktif(root); });
@@ -2006,6 +2798,44 @@ var EkskulPages = (function () {
       EkskulAuth.hash(password, salt).then(function (hash) {
         simpanDengan(hash, salt);
       });
+    }));
+  }
+
+  // Hak akses menu per akun pelatih (Superadmin). Menu yang dimatikan
+  // hilang dari navigasi pelatih dan ditolak di tingkat logika.
+  function modalHakAksesPelatih(c, onDone) {
+    if (!c) return;
+    var aktif = c.hak_akses || {};
+    var body = '<p class="hint-kecil">Atur menu yang dapat dipakai pelatih <b>' + Utils.esc(c.nama) +
+      '</b>. Default semua aktif. Menu yang dimatikan hilang dari navigasi pelatih dan ditolak saat diakses langsung.</p>' +
+      EkskulConfig.HAK_PELATIH_KEYS.map(function (k) {
+        return '<label class="switch-row">' +
+          '<input type="checkbox" data-hak-key="' + Utils.esc(k) + '"' + (aktif[k] !== false ? ' checked' : '') + '>' +
+          '<span>' + Utils.esc(EkskulConfig.HAK_PELATIH_LABEL[k]) + '</span></label>';
+      }).join('') +
+      '<div class="field-error" id="hak-error"></div>';
+    var host = document.getElementById('modal-host');
+    host.innerHTML = UI.modalShell('modal-hak-pelatih', 'Hak Akses Pelatih', body,
+      '<button type="button" class="btn btn-ghost" data-modal-close="modal-hak-pelatih">Batal</button>' +
+      '<button type="button" class="btn" id="hak-simpan">Simpan</button>');
+    UI.openModal('modal-hak-pelatih');
+
+    host.querySelector('#hak-simpan').addEventListener('click', UI.preventDouble(function () {
+      var baru = {};
+      host.querySelectorAll('[data-hak-key]').forEach(function (box) {
+        baru[box.getAttribute('data-hak-key')] = box.checked;
+      });
+      EkskulStore.update('coaches', c.id, { hak_akses: baru });
+      var mati = EkskulConfig.HAK_PELATIH_KEYS.filter(function (k) {
+        return baru[k] === false;
+      }).map(function (k) {
+        return EkskulConfig.HAK_PELATIH_LABEL[k];
+      });
+      EkskulData.catatAktivitas('Ubah hak akses pelatih', c.nama,
+        mati.length ? 'dinonaktifkan: ' + mati.join(', ') : 'semua hak aktif');
+      Utils.toast('Hak akses pelatih diperbarui.', 'success');
+      UI.closeModal('modal-hak-pelatih');
+      if (onDone) onDone();
     }));
   }
 
@@ -2167,9 +2997,10 @@ var EkskulPages = (function () {
     }));
   }
 
-  function modalFormSiswa(existing, onDone) {
+  function modalFormSiswa(existing, onDone, opsi) {
+    opsi = opsi || {};
     var sekolahList = EkskulStore.where('schools', function (s) {
-      return s.status === 'aktif';
+      return s.status === 'aktif' && (!opsi.sekolahIds || opsi.sekolahIds.indexOf(s.id) !== -1);
     });
     var body = '<div class="form-grid cols-2">' +
       '<div class="field"><label class="label" for="sw-nama">Nama <span class="req">*</span></label>' +
@@ -2212,6 +3043,10 @@ var EkskulPages = (function () {
         err.textContent = 'Semua kolom wajib diisi.';
         return;
       }
+      if (opsi.sekolahIds && opsi.sekolahIds.indexOf(sekolahId) === -1) {
+        err.textContent = 'Sekolah di luar tautan Anda tidak dapat dipilih.';
+        return;
+      }
       if (!isFinite(usia) || Math.floor(usia) !== usia || usia < EkskulConfig.USIA_MIN || usia > EkskulConfig.USIA_MAX) {
         err.textContent = 'Usia harus bilangan bulat antara ' + EkskulConfig.USIA_MIN + ' dan ' + EkskulConfig.USIA_MAX + '.';
         return;
@@ -2220,6 +3055,7 @@ var EkskulPages = (function () {
         EkskulStore.update('students', existing.id, {
           nama: nama, kelas: kelas, jk: jk, usia: usia, sekolah_id: sekolahId
         });
+        EkskulData.catatAktivitas('Edit siswa', nama, (existing.id_siswa || '') + (existing.kelas !== kelas ? ' (kelas: ' + kelas + ')' : ''));
         Utils.toast('Data siswa diperbarui.', 'success');
         UI.closeModal('modal-form-siswa');
         if (onDone) onDone();
@@ -2229,6 +3065,7 @@ var EkskulPages = (function () {
           nama: nama, kelas: kelas, jk: jk, usia: usia,
           sekolah_id: sekolahId, status: 'aktif'
         });
+        EkskulData.catatAktivitas('Tambah siswa', nama, 'sekolah: ' + EkskulData.namaSekolah(sekolahId));
         Utils.toast('Siswa ditambahkan.', 'success');
         UI.closeModal('modal-form-siswa');
         if (onDone) onDone();
@@ -2643,7 +3480,8 @@ var EkskulPages = (function () {
         '<td>' + Utils.esc(m.kategori) + '</td>' +
         '<td>' + Utils.esc(m.lawan) + '</td>' +
         '<td class="align-center">' + UI.statusBadge(m.hasil) + '</td>' +
-        '<td>' + Utils.esc(atlet) + '</td>' +
+        '<td>' + Utils.esc(atlet) +
+        (m.diinput_peran === 'pelatih' ? '<div class="small tanda-pelatih">Diinput oleh Pelatih ' + Utils.esc(m.diinput_nama || '-') + '</div>' : '') + '</td>' +
         '<td class="align-right"><button type="button" class="btn btn-sm btn-secondary" data-detail-match="' + Utils.esc(m.id) + '">Detail</button></td>';
     });
 
@@ -2678,6 +3516,12 @@ var EkskulPages = (function () {
           '<div class="list-row"><div class="grow"><b>Lawan</b><span>' + Utils.esc(m.lawan) + '</span></div></div>' +
           '<div class="list-row"><div class="grow"><b>Hasil</b><span>' + Utils.esc(m.hasil) + '</span></div></div>' +
           '<div class="list-row"><div class="grow"><b>Atlet</b><span>' + Utils.esc(atlet) + '</span></div></div>' +
+          '<div class="list-row"><div class="grow"><b>Diinput oleh</b><span>' +
+          (m.diinput_peran === 'pelatih'
+            ? 'Pelatih ' + Utils.esc(m.diinput_nama || '-')
+            : Utils.esc(m.diinput_nama || m.diinput_oleh || 'Superadmin')) +
+          (m.dibuat_pada ? ' - ' + Utils.esc(Utils.fmtDate(String(m.dibuat_pada).slice(0, 10), true)) : '') +
+          '</span></div></div>' +
           '<div class="list-row"><div class="grow"><b>Skor per Set</b><span>' +
           (m.skor_sets || []).map(function (s) {
             return '<span class="set-skor">' + Utils.esc(s) + '</span>';
@@ -2688,6 +3532,483 @@ var EkskulPages = (function () {
         host.innerHTML = UI.modalShell('modal-detail-match', 'Detail Pertandingan', body,
           '<button type="button" class="btn" data-modal-close="modal-detail-match">Tutup</button>');
         UI.openModal('modal-detail-match');
+      });
+    });
+  }
+
+  /* =====================  PENGELOLA USER (PELATIH)  ===================== */
+  // Kelola sekolah tautan, guru, dan siswa — dibatasi pada sekolah tautan
+  // pelatih. Tidak dapat menambah/menghapus sekolah, mengelola akun
+  // Superadmin/Pelatih lain, atau mengubah tautan & hak miliknya sendiri.
+
+  function pagePengelolaUser(root) {
+    if (!isPelatih()) {
+      root.innerHTML = UI.pageHeader('Pengelola User', 'Menu ini hanya untuk Pelatih Ekskul.') +
+        '<div class="card">' + UI.emptyState('Anda tidak memiliki akses ke halaman ini.', 'alert') + '</div>';
+      return;
+    }
+    if (!hakPelatih('pengelola_user')) {
+      root.innerHTML = UI.pageHeader('Pengelola User', 'Fitur dinonaktifkan untuk akun Anda.') +
+        '<div class="card">' + UI.emptyState('Fitur Pengelola User dinonaktifkan oleh Superadmin.', 'alert') + '</div>';
+      return;
+    }
+    renderUlang = function () {
+      pagePengelolaUser(root);
+    };
+    var st = state.pengelolaUser;
+    var tabDef = [
+      { id: 'sekolah', label: 'Sekolah', hak: 'kelola_sekolah' },
+      { id: 'guru', label: 'Guru', hak: 'kelola_guru' },
+      { id: 'siswa', label: 'Siswa/Siswi', hak: 'kelola_siswa' }
+    ];
+    var boleh = tabDef.filter(function (t) {
+      return hakPelatih(t.hak);
+    });
+    if (!boleh.length) {
+      root.innerHTML = UI.pageHeader('Pengelola User', 'Fitur dinonaktifkan untuk akun Anda.') +
+        '<div class="card">' + UI.emptyState('Seluruh bagian Pengelola User dinonaktifkan oleh Superadmin.', 'alert') + '</div>';
+      return;
+    }
+    if (!boleh.some(function (t) { return t.id === st.tab; })) st.tab = boleh[0].id;
+
+    var html = UI.pageHeader('Pengelola User', 'Kelola sekolah, guru, dan siswa pada sekolah yang dilatih Anda.') +
+      '<div class="tabs" role="tablist">' +
+      boleh.map(function (t) {
+        return '<button type="button" class="tab' + (st.tab === t.id ? ' active' : '') + '" data-ptab="' + t.id + '" role="tab">' + Utils.esc(t.label) + '</button>';
+      }).join('') + '</div>';
+
+    if (st.tab === 'sekolah') html += tabSekolahPelatih();
+    else if (st.tab === 'guru') html += tabGuruPelatih();
+    else html += tabSiswaPelatih();
+
+    root.innerHTML = html;
+
+    root.querySelectorAll('[data-ptab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        st.tab = btn.getAttribute('data-ptab');
+        pagePengelolaUser(root);
+      });
+    });
+    if (st.tab === 'sekolah') bindTabSekolahPelatih(root);
+    else if (st.tab === 'guru') bindTabGuruPelatih(root);
+    else bindTabSiswaPelatih(root);
+  }
+
+  function tabSekolahPelatih() {
+    var rows = scopedSchools().map(function (x) {
+      var jmlGuru = EkskulStore.where('teachers', function (t) {
+        return t.sekolah_id === x.id;
+      }).length;
+      var jmlSiswa = EkskulStore.where('students', function (sx) {
+        return sx.sekolah_id === x.id;
+      }).length;
+      var tone = x.status === 'aktif' ? 'ok' : x.status === 'menunggu' ? 'warn' : x.status === 'ditolak' ? 'danger' : 'muted';
+      var label = x.status === 'aktif' ? 'Aktif' : x.status === 'menunggu' ? 'Menunggu' : x.status === 'ditolak' ? 'Ditolak' : 'Nonaktif';
+      return '<td><b>' + Utils.esc(x.nama) + '</b><div class="small muted">' + Utils.esc(x.alamat || '-') + '</div></td>' +
+        '<td class="align-center">' + UI.badge(label, tone) + '</td>' +
+        '<td class="align-center">' + jmlGuru + '</td>' +
+        '<td class="align-center">' + jmlSiswa + '</td>' +
+        '<td class="align-right">' +
+        '<button type="button" class="btn btn-sm btn-secondary" data-pu-detail-sekolah="' + Utils.esc(x.id) + '">Detail</button> ' +
+        (hakPelatih('kelola_sekolah')
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-pu-edit-sekolah="' + Utils.esc(x.id) + '">Edit</button> ' +
+          '<button type="button" class="btn btn-sm btn-secondary" data-pu-toggle-sekolah="' + Utils.esc(x.id) + '">' +
+          (x.status === 'aktif' ? 'Nonaktifkan' : 'Aktifkan') + '</button> ' +
+          '<button type="button" class="btn btn-sm btn-secondary" data-pu-reset-sekolah="' + Utils.esc(x.id) + '">Reset Kata Sandi</button>'
+          : '') +
+        '</td>';
+    });
+    return '<div class="card mt-2">' +
+      '<div class="page-head"><div><h2 class="page-title">Sekolah Tautan</h2>' +
+      '<p class="page-subtitle">Data sekolah yang ditautkan ke akun Anda (ditentukan Superadmin).</p></div></div>' +
+      UI.table([
+        { label: 'Sekolah' }, { label: 'Status Akun', align: 'center' },
+        { label: 'Jumlah Guru', align: 'center' }, { label: 'Jumlah Siswa', align: 'center' },
+        { label: 'Aksi', align: 'right' }
+      ], rows, { empty: 'Belum ada sekolah yang ditautkan.' }) +
+      '<div class="pesan-panel warn mt-2">Hubungi Superadmin untuk menambah sekolah baru atau mengubah tautan sekolah Anda.</div>' +
+      '</div>';
+  }
+
+  function bindTabSekolahPelatih(root) {
+    root.querySelectorAll('[data-pu-detail-sekolah]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var x = EkskulStore.find('schools', btn.getAttribute('data-pu-detail-sekolah'));
+        if (!x) return;
+        var jmlGuru = EkskulStore.where('teachers', function (t) { return t.sekolah_id === x.id; }).length;
+        var jmlSiswa = EkskulStore.where('students', function (sx) { return sx.sekolah_id === x.id; }).length;
+        var body = '<div class="list-rows">' +
+          '<div class="list-row"><div class="grow"><b>Nama Sekolah</b><span>' + Utils.esc(x.nama) + '</span></div></div>' +
+          '<div class="list-row"><div class="grow"><b>Alamat</b><span>' + Utils.esc(x.alamat || '-') + '</span></div></div>' +
+          '<div class="list-row"><div class="grow"><b>Status Akun</b><span>' + Utils.esc(x.status || '-') + '</span></div></div>' +
+          '<div class="list-row"><div class="grow"><b>Nama Pengguna</b><span>' + Utils.esc(x.username || '-') + '</span></div></div>' +
+          '<div class="list-row"><div class="grow"><b>Jumlah Guru / Siswa</b><span>' + jmlGuru + ' guru, ' + jmlSiswa + ' siswa</span></div></div>' +
+          '</div>';
+        var host = document.getElementById('modal-host');
+        host.innerHTML = UI.modalShell('modal-detail-sekolah', 'Detail Sekolah', body,
+          '<button type="button" class="btn" data-modal-close="modal-detail-sekolah">Tutup</button>');
+        UI.openModal('modal-detail-sekolah');
+      });
+    });
+    root.querySelectorAll('[data-pu-edit-sekolah]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var x = EkskulStore.find('schools', btn.getAttribute('data-pu-edit-sekolah'));
+        if (!x) return;
+        modalEditSekolahPelatih(x, function () {
+          refreshAktif(root);
+        });
+      });
+    });
+    root.querySelectorAll('[data-pu-toggle-sekolah]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var x = EkskulStore.find('schools', btn.getAttribute('data-pu-toggle-sekolah'));
+        if (!x) return;
+        var baru = x.status === 'aktif' ? 'nonaktif' : 'aktif';
+        EkskulStore.update('schools', x.id, { status: baru });
+        EkskulData.catatAktivitas('Ubah status sekolah', x.nama, 'status: ' + baru);
+        Utils.toast('Status akun sekolah diperbarui.', 'success');
+        refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-pu-reset-sekolah]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var x = EkskulStore.find('schools', btn.getAttribute('data-pu-reset-sekolah'));
+        if (!x) return;
+        modalResetPasswordSekali('schools', x.id, function () {
+          refreshAktif(root);
+        });
+      });
+    });
+  }
+
+  function modalEditSekolahPelatih(x, onDone) {
+    var body = '<div class="field"><label class="label" for="pes-nama">Nama Sekolah</label>' +
+      '<input class="input" type="text" id="pes-nama" value="' + Utils.esc(x.nama) + '"></div>' +
+      '<div class="field"><label class="label" for="pes-alamat">Alamat Sekolah</label>' +
+      '<input class="input" type="text" id="pes-alamat" value="' + Utils.esc(x.alamat || '') + '"></div>' +
+      '<div class="field-error" id="pes-error"></div>';
+    var host = document.getElementById('modal-host');
+    host.innerHTML = UI.modalShell('modal-edit-sekolah-pelatih', 'Edit Data Sekolah', body,
+      '<button type="button" class="btn btn-ghost" data-modal-close="modal-edit-sekolah-pelatih">Batal</button>' +
+      '<button type="button" class="btn" id="pes-simpan">Simpan</button>');
+    UI.openModal('modal-edit-sekolah-pelatih');
+    host.querySelector('#pes-simpan').addEventListener('click', UI.preventDouble(function () {
+      var nama = host.querySelector('#pes-nama').value.trim();
+      var alamat = host.querySelector('#pes-alamat').value.trim();
+      if (!nama) {
+        host.querySelector('#pes-error').textContent = 'Nama sekolah wajib diisi.';
+        return;
+      }
+      EkskulStore.update('schools', x.id, { nama: nama, alamat: alamat });
+      EkskulData.catatAktivitas('Edit data sekolah', nama, 'nama/alamat diperbarui');
+      Utils.toast('Data sekolah diperbarui.', 'success');
+      UI.closeModal('modal-edit-sekolah-pelatih');
+      if (onDone) onDone();
+    }));
+  }
+
+  // Reset kata sandi dengan kata sandi acak yang ditampilkan SATU kali.
+  function modalResetPasswordSekali(collection, id, onDone) {
+    var item = EkskulStore.find(collection, id);
+    if (!item) return;
+    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    var pwd = '';
+    for (var i = 0; i < 8; i++) pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+    var salt = EkskulAuth.makeSalt();
+    EkskulAuth.hash(pwd, salt).then(function (hash) {
+      EkskulStore.update(collection, id, {
+        password_hash: hash,
+        password_salt: salt
+      });
+      EkskulData.catatAktivitas('Reset kata sandi', item.nama || id, collection);
+      var host = document.getElementById('modal-host');
+      host.innerHTML = UI.modalShell('modal-reset-sekali', 'Kata Sandi Baru',
+        '<div class="pesan-panel ok"><b>Kata sandi baru berhasil dibuat.</b>' +
+        'Catat kata sandi berikut — hanya ditampilkan satu kali dan tidak disimpan dalam bentuk polos.</div>' +
+        '<div class="field"><label class="label">Kata Sandi Baru</label>' +
+        '<input class="input" type="text" id="rs-nilai" value="' + Utils.esc(pwd) + '" readonly></div>',
+        '<button type="button" class="btn" data-modal-close="modal-reset-sekali">Tutup</button>');
+      UI.openModal('modal-reset-sekali');
+      if (onDone) onDone();
+    });
+  }
+
+  function tabGuruPelatih() {
+    var s = session();
+    var ids = s.sekolah_ids || [];
+    var rows = EkskulStore.where('teachers', function (t) {
+      return ids.indexOf(t.sekolah_id) !== -1;
+    }).sort(function (a, b) {
+      return String(a.nama).localeCompare(String(b.nama));
+    }).map(function (t) {
+      var statusTampil = t.status === 'menunggu'
+        ? UI.badge('Menunggu Persetujuan', 'warn')
+        : t.status === 'ditolak'
+          ? UI.badge('Ditolak', 'danger')
+          : t.status === 'nonaktif' ? UI.badge('Nonaktif', 'muted') : UI.badge('Aktif', 'ok');
+      return '<td><b>' + Utils.esc(t.nama) + '</b>' + (t.no_hp ? '<div class="small muted">' + Utils.esc(t.no_hp) + '</div>' : '') + '</td>' +
+        '<td>' + Utils.esc(EkskulData.namaSekolah(t.sekolah_id)) + '</td>' +
+        '<td>' + Utils.esc(t.username || '-') + '</td>' +
+        '<td class="align-center">' + statusTampil + '</td>' +
+        '<td class="align-right">' +
+        (t.status === 'menunggu'
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-pu-setujui-guru="' + Utils.esc(t.id) + '">Setujui</button> ' +
+          '<button type="button" class="btn btn-sm btn-danger" data-pu-tolak-guru="' + Utils.esc(t.id) + '">Tolak</button> '
+          : '') +
+        '<button type="button" class="btn btn-sm btn-secondary" data-pu-edit-guru="' + Utils.esc(t.id) + '">Edit</button> ' +
+        '<button type="button" class="btn btn-sm btn-secondary" data-pu-toggle-guru="' + Utils.esc(t.id) + '">' +
+        (t.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button> ' +
+        '<button type="button" class="btn btn-sm btn-secondary" data-pu-reset-guru="' + Utils.esc(t.id) + '">Reset Kata Sandi</button> ' +
+        '<button type="button" class="btn btn-sm btn-danger" data-pu-hapus-guru="' + Utils.esc(t.id) + '">Hapus</button>' +
+        '</td>';
+    });
+    return '<div class="card mt-2">' +
+      '<div class="page-head"><div><h2 class="page-title">Guru Sekolah</h2>' +
+      '<p class="page-subtitle">Akun guru pada sekolah tautan Anda.</p></div>' +
+      '<div class="page-actions">' +
+      (hakPelatih('kelola_guru')
+        ? '<button type="button" class="btn" data-pu-tambah-guru>' + UI.icon('plus', 18) + 'Tambah Guru</button>'
+        : '') +
+      '</div></div>' +
+      UI.table([
+        { label: 'Nama Guru' }, { label: 'Sekolah' }, { label: 'Nama Pengguna' },
+        { label: 'Status', align: 'center' }, { label: 'Aksi', align: 'right' }
+      ], rows, { empty: 'Belum ada guru pada sekolah tautan Anda.' }) +
+      '</div>';
+  }
+
+  function bindTabGuruPelatih(root) {
+    var s = session();
+    var ids = s.sekolah_ids || [];
+    var tambah = root.querySelector('[data-pu-tambah-guru]');
+    if (tambah) {
+      tambah.addEventListener('click', function () {
+        modalFormGuru(null, function () {
+          refreshAktif(root);
+        }, { sekolahIds: ids, olehPelatih: true });
+      });
+    }
+    root.querySelectorAll('[data-pu-setujui-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var t = EkskulStore.find('teachers', btn.getAttribute('data-pu-setujui-guru'));
+        if (!t) return;
+        EkskulStore.update('teachers', t.id, { status: 'aktif' });
+        EkskulData.catatAktivitas('Setujui pendaftaran guru', t.nama, 'sekolah: ' + EkskulData.namaSekolah(t.sekolah_id));
+        Utils.toast('Pendaftaran guru disetujui.', 'success');
+        refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-pu-tolak-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var t = EkskulStore.find('teachers', btn.getAttribute('data-pu-tolak-guru'));
+        if (!t) return;
+        UI.confirmDialog('Tolak pendaftaran guru "' + t.nama + '"?', 'Konfirmasi Penolakan').then(function (ok) {
+          if (!ok) return;
+          EkskulStore.update('teachers', t.id, { status: 'ditolak' });
+          EkskulData.catatAktivitas('Tolak pendaftaran guru', t.nama, '');
+          Utils.toast('Pendaftaran guru ditolak.', 'success');
+          refreshAktif(root);
+        });
+      });
+    });
+    root.querySelectorAll('[data-pu-edit-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        modalFormGuru(EkskulStore.find('teachers', btn.getAttribute('data-pu-edit-guru')), function () {
+          refreshAktif(root);
+        }, { sekolahIds: ids, olehPelatih: true });
+      });
+    });
+    root.querySelectorAll('[data-pu-toggle-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var t = EkskulStore.find('teachers', btn.getAttribute('data-pu-toggle-guru'));
+        if (!t) return;
+        var baru = t.status === 'nonaktif' ? 'aktif' : 'nonaktif';
+        EkskulStore.update('teachers', t.id, { status: baru });
+        EkskulData.catatAktivitas('Ubah status guru', t.nama, 'status: ' + baru);
+        Utils.toast('Status guru diperbarui.', 'success');
+        refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-pu-reset-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        modalResetPasswordSekali('teachers', btn.getAttribute('data-pu-reset-guru'), function () {
+          refreshAktif(root);
+        });
+      });
+    });
+    root.querySelectorAll('[data-pu-hapus-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var t = EkskulStore.find('teachers', btn.getAttribute('data-pu-hapus-guru'));
+        if (!t) return;
+        UI.confirmDialog('Hapus akun guru "' + t.nama + '"?', 'Konfirmasi Hapus').then(function (ok) {
+          if (!ok) return;
+          EkskulStore.remove('teachers', t.id);
+          EkskulData.catatAktivitas('Hapus guru', t.nama, '');
+          Utils.toast('Akun guru dihapus.', 'success');
+          refreshAktif(root);
+        });
+      });
+    });
+  }
+
+  function tabSiswaPelatih() {
+    var s = session();
+    var ids = s.sekolah_ids || [];
+    var f = state.pengelolaUser.filterSiswa;
+    if (f.sekolah_id && ids.indexOf(f.sekolah_id) === -1) f.sekolah_id = '';
+    var daftar = EkskulStore.where('students', function (sx) {
+      return ids.indexOf(sx.sekolah_id) !== -1;
+    });
+    var kelasSet = {};
+    daftar.forEach(function (sx) {
+      if (sx.kelas) kelasSet[sx.kelas] = true;
+    });
+    var rows = daftar.filter(function (sx) {
+      if (f.sekolah_id && sx.sekolah_id !== f.sekolah_id) return false;
+      if (f.kelas && sx.kelas !== f.kelas) return false;
+      if (f.status && (sx.status || 'aktif') !== f.status) return false;
+      if (f.cari) {
+        var q = f.cari.toLowerCase();
+        var cocok = String(sx.nama || '').toLowerCase().indexOf(q) !== -1 ||
+          String(sx.id_siswa || '').toLowerCase().indexOf(q) !== -1 ||
+          String(sx.kelas || '').toLowerCase().indexOf(q) !== -1;
+        if (!cocok) return false;
+      }
+      return true;
+    }).sort(function (a, b) {
+      return String(a.nama).localeCompare(String(b.nama));
+    });
+
+    var rowsHtml = rows.map(function (sx) {
+      var punyaAkun = !!(sx.username && sx.password_hash);
+      var statusMenunggu = sx.status === 'menunggu';
+      var toneAkun = sx.status === 'nonaktif' ? 'muted' : statusMenunggu ? 'warn' : punyaAkun ? 'ok' : 'warn';
+      var labelAkun = sx.status === 'nonaktif' ? 'Nonaktif' : statusMenunggu ? 'Menunggu Persetujuan' : punyaAkun ? 'Aktif' : 'Belum punya akun';
+      return '<td>' + Utils.esc(sx.id_siswa || '-') + '</td>' +
+        '<td><b>' + Utils.esc(sx.nama) + '</b></td>' +
+        '<td>' + Utils.esc(sx.kelas || '-') + '</td>' +
+        '<td>' + Utils.esc(EkskulData.namaSekolah(sx.sekolah_id)) + '</td>' +
+        '<td>' + Utils.esc(sx.jk || '-') + '</td>' +
+        '<td class="align-center">' + Utils.esc(sx.usia) + '</td>' +
+        '<td>' + Utils.esc(punyaAkun ? sx.username : '-') + '</td>' +
+        '<td class="align-center">' + UI.badge(labelAkun, toneAkun) + '</td>' +
+        '<td class="align-right">' +
+        (statusMenunggu
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-pu-setujui-siswa="' + Utils.esc(sx.id) + '">Setujui</button> '
+          : '') +
+        '<button type="button" class="btn btn-sm btn-secondary" data-pu-edit-siswa="' + Utils.esc(sx.id) + '">Edit / Pindah Kelas</button> ' +
+        '<button type="button" class="btn btn-sm btn-secondary" data-pu-toggle-siswa="' + Utils.esc(sx.id) + '">' +
+        (sx.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button> ' +
+        '<button type="button" class="btn btn-sm btn-secondary" data-pu-reset-siswa="' + Utils.esc(sx.id) + '">Reset Kata Sandi</button> ' +
+        '<button type="button" class="btn btn-sm btn-danger" data-pu-hapus-siswa="' + Utils.esc(sx.id) + '">Hapus</button>' +
+        '</td>';
+    });
+
+    return '<div class="card mt-2">' +
+      '<div class="page-head"><div><h2 class="page-title">Siswa/Siswi</h2>' +
+      '<p class="page-subtitle">Siswa pada sekolah tautan Anda.</p></div>' +
+      '<div class="page-actions">' +
+      (hakPelatih('kelola_siswa')
+        ? '<button type="button" class="btn" data-pu-tambah-siswa>' + UI.icon('plus', 18) + 'Tambah Siswa</button>'
+        : '') +
+      '</div></div>' +
+      '<div class="filter-ekskul cols-4">' +
+      '<div class="field"><label class="label" for="pu-cari">Cari</label>' +
+      '<input class="input" type="search" id="pu-cari" data-filter="cari" value="' + Utils.esc(f.cari) + '" placeholder="nama / ID / kelas..."></div>' +
+      '<div class="field"><label class="label" for="pu-sekolah">Sekolah</label>' +
+      '<select class="input" id="pu-sekolah" data-filter="sekolah_id">' +
+      '<option value="">-- Semua sekolah --</option>' +
+      scopedSchools().map(function (x) {
+        return '<option value="' + Utils.esc(x.id) + '"' + (f.sekolah_id === x.id ? ' selected' : '') + '>' + Utils.esc(x.nama) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><label class="label" for="pu-kelas">Kelas</label>' +
+      '<select class="input" id="pu-kelas" data-filter="kelas">' +
+      '<option value="">-- Semua kelas --</option>' +
+      Object.keys(kelasSet).sort().map(function (k) {
+        return '<option value="' + Utils.esc(k) + '"' + (f.kelas === k ? ' selected' : '') + '>' + Utils.esc(k) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><label class="label" for="pu-status">Status</label>' +
+      '<select class="input" id="pu-status" data-filter="status">' +
+      '<option value="">-- Semua status --</option>' +
+      '<option value="aktif"' + (f.status === 'aktif' ? ' selected' : '') + '>Aktif</option>' +
+      '<option value="menunggu"' + (f.status === 'menunggu' ? ' selected' : '') + '>Menunggu</option>' +
+      '<option value="nonaktif"' + (f.status === 'nonaktif' ? ' selected' : '') + '>Nonaktif</option>' +
+      '</select></div>' +
+      '</div>' +
+      UI.table([
+        { label: 'ID' }, { label: 'Nama' }, { label: 'Kelas' }, { label: 'Sekolah' },
+        { label: 'JK' }, { label: 'Usia', align: 'center' }, { label: 'Nama Pengguna' },
+        { label: 'Status Akun', align: 'center' }, { label: 'Aksi', align: 'right' }
+      ], rowsHtml, { empty: 'Belum ada siswa pada sekolah tautan Anda.' }) +
+      '</div>';
+  }
+
+  function bindTabSiswaPelatih(root) {
+    var s = session();
+    var ids = s.sekolah_ids || [];
+    var f = state.pengelolaUser.filterSiswa;
+
+    bindFilter(root.querySelector('.filter-ekskul'), function (key, value) {
+      f[key] = value;
+      if (key === 'sekolah_id') f.kelas = '';
+      pagePengelolaUser(root);
+    });
+
+    var tambah = root.querySelector('[data-pu-tambah-siswa]');
+    if (tambah) {
+      tambah.addEventListener('click', function () {
+        modalFormSiswa(null, function () {
+          refreshAktif(root);
+        }, { sekolahIds: ids, olehPelatih: true });
+      });
+    }
+    root.querySelectorAll('[data-pu-edit-siswa]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        modalFormSiswa(EkskulStore.find('students', btn.getAttribute('data-pu-edit-siswa')), function () {
+          refreshAktif(root);
+        }, { sekolahIds: ids, olehPelatih: true });
+      });
+    });
+    root.querySelectorAll('[data-pu-setujui-siswa]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sx = EkskulStore.find('students', btn.getAttribute('data-pu-setujui-siswa'));
+        if (!sx) return;
+        EkskulStore.update('students', sx.id, { status: 'aktif' });
+        EkskulData.catatAktivitas('Setujui pendaftaran siswa', sx.nama, sx.id_siswa || '');
+        Utils.toast('Pendaftaran siswa disetujui.', 'success');
+        refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-pu-toggle-siswa]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sx = EkskulStore.find('students', btn.getAttribute('data-pu-toggle-siswa'));
+        if (!sx) return;
+        var baru = sx.status === 'nonaktif' ? 'aktif' : 'nonaktif';
+        EkskulStore.update('students', sx.id, { status: baru });
+        EkskulData.catatAktivitas('Ubah status siswa', sx.nama, 'status: ' + baru);
+        Utils.toast('Status akun siswa diperbarui.', 'success');
+        refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-pu-reset-siswa]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        modalResetPasswordSekali('students', btn.getAttribute('data-pu-reset-siswa'), function () {
+          refreshAktif(root);
+        });
+      });
+    });
+    root.querySelectorAll('[data-pu-hapus-siswa]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sx = EkskulStore.find('students', btn.getAttribute('data-pu-hapus-siswa'));
+        if (!sx) return;
+        UI.confirmDialog('Hapus data siswa "' + sx.nama + '"? Data penilaian, absensi, dan pertandingannya TETAP tersimpan sebagai riwayat. ' +
+          'Untuk pilihan yang lebih aman, gunakan "Nonaktifkan".', 'Konfirmasi Hapus').then(function (ok) {
+          if (!ok) return;
+          EkskulData.hapusSiswaPertahankanRiwayat(sx.id);
+          EkskulData.catatAktivitas('Hapus siswa', sx.nama, (sx.id_siswa || '') + ' (riwayat dipertahankan)');
+          Utils.toast('Siswa dihapus. Riwayat penilaian/absensi/pertandingan tetap tersimpan.', 'success');
+          refreshAktif(root);
+        });
       });
     });
   }
@@ -2976,6 +4297,19 @@ var EkskulPages = (function () {
       '</div>' +
       '</div>';
 
+    // Kartu ringkasan tambahan: kehadiran, pertandingan, pendaftaran menunggu.
+    var absensi = EkskulHitung.ringkasanAbsensi(siswaList, '', '');
+    var pertandingan = EkskulHitung.ringkasanPertandingan(siswaList, '', '');
+    var menunggu = EkskulStore.where('students', function (sx) {
+      return sx.status === 'menunggu' && (s.sekolah_ids || []).indexOf(sx.sekolah_id) !== -1;
+    }).length;
+    html += '<div class="kpi-grid mt-2">' +
+      '<div class="kpi-card"><div class="kpi-angka">' + (absensi.keseluruhan === null ? '-' : absensi.keseluruhan + '%') + '</div><div class="kpi-label">Kehadiran Rata-rata</div></div>' +
+      '<div class="kpi-card"><div class="kpi-angka">' + pertandingan.jumlah + '</div><div class="kpi-label">Jumlah Pertandingan</div></div>' +
+      '<div class="kpi-card"><div class="kpi-angka">' + (pertandingan.rasio_menang === null ? '-' : pertandingan.rasio_menang + '%') + '</div><div class="kpi-label">Rasio Menang</div></div>' +
+      (menunggu ? '<div class="kpi-card accent"><div class="kpi-angka">' + menunggu + '</div><div class="kpi-label">Siswa Menunggu Persetujuan</div></div>' : '') +
+      '</div>';
+
     html += '<div class="card mt-2">' +
       '<div class="card-title">' + UI.icon('chart', 22) + 'Rata-rata Nilai per Kategori</div>' +
       penilaian.per_kategori.map(function (k) {
@@ -3166,6 +4500,22 @@ var EkskulPages = (function () {
       } else {
         html += hakAksesHtml('siswa') + tabSiswa();
       }
+
+      // Riwayat aktivitas pengelolaan (siapa, kapan, aksi, target).
+      var aktivitas = (typeof EkskulData !== 'undefined' && EkskulData.riwayatAktivitas)
+        ? EkskulData.riwayatAktivitas(50) : [];
+      html += '<div class="card mt-2">' +
+        '<div class="card-title">' + UI.icon('clipboard', 22) + 'Riwayat Aktivitas Pengelolaan</div>' +
+        '<p class="hint-kecil">Semua aksi pengelolaan user (oleh Superadmin maupun Pelatih) tercatat di sini.</p>' +
+        (aktivitas.length
+          ? '<div class="list-rows">' + aktivitas.map(function (r) {
+            return '<div class="list-row"><div class="grow"><b>' + Utils.esc(r.aksi || '-') + ' — ' + Utils.esc(r.target || '-') + '</b>' +
+              '<span>' + Utils.esc(r.waktu ? Utils.fmtDate(String(r.waktu).slice(0, 10), true) + ' ' + String(r.waktu).slice(11, 16) : '-') +
+              ' · oleh ' + Utils.esc(r.user_nama || '-') + ' (' + Utils.esc(r.peran || '-') + ')</span>' +
+              (r.detail ? '<div class="small muted">' + Utils.esc(r.detail) + '</div>' : '') + '</div></div>';
+          }).join('') + '</div>'
+          : '<p class="muted mb-0">Belum ada aktivitas pengelolaan.</p>') +
+        '</div>';
     } else {
       var draft = state.gradeDraft || EkskulSettings.gradeList().map(function (g) {
         return { huruf: g.huruf, label: g.label, min: g.min };
@@ -3281,6 +4631,7 @@ var EkskulPages = (function () {
     pengaturan: pagePengaturan,
     penilaian: pagePenilaian,
     riwayatPenilaian: pageRiwayatPenilaian,
+    pengelolaUser: pagePengelolaUser,
     absensi: pageAbsensi,
     pertandingan: pagePertandingan,
     profil: pageProfil,

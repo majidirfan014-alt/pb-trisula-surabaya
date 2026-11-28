@@ -883,3 +883,34 @@
 .grade-baris .muted {
   min-width: 90px;
 }
+
+/* ============ Penanda input pelatih & tombol form aman di HP ============ */
+
+.tanda-pelatih {
+  color: var(--accent, #d62839);
+  font-weight: 700;
+}
+
+.aksi-bawah {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-bottom: calc(var(--bottomnav-h, 68px) + 16px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .aksi-bawah {
+    padding-bottom: 0;
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+
+  .aksi-bawah .btn {
+    min-width: 180px;
+  }
+
+  .aksi-bawah .btn-block {
+    width: auto;
+  }
+}

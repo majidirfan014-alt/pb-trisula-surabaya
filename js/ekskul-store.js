@@ -61,9 +61,22 @@ var EkskulConfig = {
     pertandingan: 'Result Pertandingan'
   },
   // Role yang boleh menulis data (selain proses publik pendaftaran).
+  // Pelatih Ekskul: penilaian, absensi, pertandingan, parameter, serta
+  // pengelolaan user (sekolah/guru/siswa) pada sekolah tautannya saja —
+  // batasan detail dijaga di EkskulStore.assertWrite.
   ROLE_PENULIS: {
     superadmin: 'semua',
-    pelatih: ['assessments', 'parameters']
+    pelatih: ['assessments', 'parameters', 'attendance', 'matches', 'students', 'teachers', 'schools', 'activity_log']
+  },
+  // Hak akses pelatih yang dapat dimatikan Superadmin (Pengaturan > Pelatih).
+  HAK_PELATIH_KEYS: ['absensi', 'pertandingan', 'pengelola_user', 'kelola_sekolah', 'kelola_guru', 'kelola_siswa'],
+  HAK_PELATIH_LABEL: {
+    absensi: 'Input Absensi',
+    pertandingan: 'Input Pertandingan',
+    pengelola_user: 'Pengelola User',
+    kelola_sekolah: 'Kelola Sekolah',
+    kelola_guru: 'Kelola Guru',
+    kelola_siswa: 'Kelola Siswa'
   }
 };
 
@@ -167,26 +180,84 @@ var EkskulStore = (function () {
     return EkskulAuth.canWrite(collection);
   }
 
-  function assertWrite(collection, item) {
+  function assertWrite(collection, item, aksi) {
     if (!canWrite(collection)) {
       throw new Error('Anda tidak memiliki izin untuk mengubah data.');
     }
-    // Pelatih hanya boleh menulis penilaian untuk siswa sekolah tautannya
-    // (dijaga di tingkat logika, termasuk bila dipanggil langsung).
-    if (item && collection === 'assessments' && typeof EkskulAuth !== 'undefined' && EkskulAuth) {
-      var s = EkskulAuth.getSession ? EkskulAuth.getSession() : null;
-      if (s && s.role === 'pelatih') {
-        var siswa = read('students');
-        var milik = null;
-        for (var i = 0; i < siswa.length; i++) {
-          if (siswa[i].id === item.siswa_id) {
-            milik = siswa[i];
-            break;
+    var s = (typeof EkskulAuth !== 'undefined' && EkskulAuth && EkskulAuth.getSession)
+      ? EkskulAuth.getSession() : null;
+    if (!s || s.role !== 'pelatih') return;
+
+    // ---- Batas hak Pelatih Ekskul (dijaga di tingkat logika) ----
+    var ids = s.sekolah_ids || [];
+    function tolak(pesan) {
+      throw new Error(pesan || 'Anda tidak memiliki izin untuk mengubah data.');
+    }
+    function diSekolahSaya(sekolahId) {
+      return !sekolahId || ids.indexOf(sekolahId) !== -1;
+    }
+    function cariSiswa(id) {
+      var semua = read('students');
+      for (var i = 0; i < semua.length; i++) {
+        if (semua[i].id === id) return semua[i];
+      }
+      return null;
+    }
+
+    var perluHak = {
+      attendance: 'absensi',
+      matches: 'pertandingan',
+      schools: 'pengelola_user',
+      teachers: 'pengelola_user',
+      students: 'pengelola_user'
+    };
+    var subHak = { schools: 'kelola_sekolah', teachers: 'kelola_guru', students: 'kelola_siswa' };
+    if (perluHak[collection] && typeof EkskulAuth.hakPelatih === 'function' && !EkskulAuth.hakPelatih(perluHak[collection])) {
+      tolak('Fitur ini dinonaktifkan oleh Superadmin untuk akun Anda.');
+    }
+    if (subHak[collection] && typeof EkskulAuth.hakPelatih === 'function' && !EkskulAuth.hakPelatih(subHak[collection])) {
+      tolak('Fitur ini dinonaktifkan oleh Superadmin untuk akun Anda.');
+    }
+
+    // Pelatih tidak boleh menyentuh akun pelatih lain / pengaturan.
+    if (collection === 'coaches' || collection === 'settings' || collection === 'categories') {
+      tolak('Anda tidak memiliki izin untuk mengubah data.');
+    }
+
+    if (collection === 'schools') {
+      if (aksi === 'tambah' || aksi === 'hapus') {
+        tolak('Hubungi Superadmin untuk menambah atau menghapus sekolah.');
+      }
+      if (item && ids.indexOf(item.id) === -1) {
+        tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
+      }
+      return;
+    }
+
+    if (collection === 'students' || collection === 'teachers') {
+      if (item && !diSekolahSaya(item.sekolah_id)) {
+        tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
+      }
+      return;
+    }
+
+    if (collection === 'assessments' || collection === 'attendance' || collection === 'matches') {
+      if (!item) return;
+      if ((aksi === 'ubah' || aksi === 'hapus') && item.diinput_oleh && item.diinput_oleh !== s.userId) {
+        tolak('Anda hanya dapat mengubah atau menghapus data yang Anda input sendiri.');
+      }
+      if (collection === 'matches') {
+        (item.siswa_ids || []).forEach(function (sid) {
+          var sx = cariSiswa(sid);
+          if (sx && !diSekolahSaya(sx.sekolah_id)) {
+            tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
           }
-        }
-        if (!milik || (s.sekolah_ids || []).indexOf(milik.sekolah_id) === -1) {
-          throw new Error('Anda tidak memiliki akses ke data sekolah tersebut.');
-        }
+        });
+        return;
+      }
+      var target = cariSiswa(item.siswa_id);
+      if (target && !diSekolahSaya(target.sekolah_id)) {
+        tolak('Anda tidak memiliki akses ke data sekolah tersebut.');
       }
     }
   }
@@ -202,6 +273,31 @@ var EkskulStore = (function () {
       throw e;
     }
     notify(collection);
+  }
+
+  // Log otomatis aksi pengelolaan user (sekolah/guru/siswa) dari Superadmin
+  // atau proses publik — aksi Pelatih sudah dicatat eksplisit dengan keterangan
+  // yang lebih rinci oleh halaman Pengelola User.
+  function catatOtomatis(collection, aksi, item, patch) {
+    if (collection !== 'schools' && collection !== 'teachers' && collection !== 'students') return;
+    var s = (typeof EkskulAuth !== 'undefined' && EkskulAuth && EkskulAuth.getSession)
+      ? EkskulAuth.getSession() : null;
+    if (s && s.role === 'pelatih') return;
+    var label = collection === 'schools' ? 'sekolah' : collection === 'teachers' ? 'guru' : 'siswa';
+    var nama = item ? (item.nama || item.id || '') : '';
+    var detail = '';
+    if (patch && patch.status !== undefined) detail = 'status: ' + patch.status;
+    try {
+      insert('activity_log', {
+        aksi: aksi + ' ' + label,
+        target: String(nama),
+        detail: detail,
+        user_id: s ? (s.userId || '') : '',
+        user_nama: s ? (s.nama || '') : 'Proses publik',
+        peran: s ? (s.role || '') : 'publik',
+        waktu: new Date().toISOString()
+      });
+    } catch (e) {}
   }
 
   function all(collection) {
@@ -229,12 +325,13 @@ var EkskulStore = (function () {
   }
 
   function insert(collection, item) {
-    assertWrite(collection, item);
+    assertWrite(collection, item, 'tambah');
     var items = read(collection);
     if (!item.id) item.id = (typeof Utils !== 'undefined' ? Utils.uid(PREFIX + collection) : PREFIX + collection + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
     if (!item.dibuat_pada) item.dibuat_pada = new Date().toISOString();
     items.push(item);
     write(collection, items);
+    catatOtomatis(collection, 'Tambah', item);
     return item;
   }
 
@@ -242,12 +339,13 @@ var EkskulStore = (function () {
     var items = read(collection);
     for (var i = 0; i < items.length; i++) {
       if (items[i].id === id) {
-        assertWrite(collection, items[i]);
+        assertWrite(collection, items[i], 'ubah');
         for (var k in patch) {
           if (Object.prototype.hasOwnProperty.call(patch, k)) items[i][k] = patch[k];
         }
         items[i].diperbarui_pada = new Date().toISOString();
         write(collection, items);
+        catatOtomatis(collection, 'Edit', items[i], patch);
         return items[i];
       }
     }
@@ -255,23 +353,33 @@ var EkskulStore = (function () {
   }
 
   function remove(collection, id) {
-    assertWrite(collection);
     var items = read(collection);
+    var target = null;
+    items.forEach(function (it) {
+      if (it && it.id === id) target = it;
+    });
+    if (target) assertWrite(collection, target, 'hapus');
     var next = items.filter(function (it) {
       return it.id !== id;
     });
     write(collection, next);
+    if (next.length !== items.length) catatOtomatis(collection, 'Hapus', target);
     return next.length !== items.length;
   }
 
   function removeWhere(collection, predicate) {
-    assertWrite(collection);
     var items = read(collection);
-    var next = items.filter(function (it) {
-      return !predicate(it);
+    var next = [];
+    var terhapus = [];
+    items.forEach(function (it) {
+      if (predicate(it)) terhapus.push(it);
+      else next.push(it);
+    });
+    terhapus.forEach(function (it) {
+      assertWrite(collection, it, 'hapus');
     });
     write(collection, next);
-    return items.length - next.length;
+    return terhapus.length;
   }
 
   function subscribe(collection, handler) {
@@ -442,6 +550,16 @@ var EkskulAuth = (function () {
   function isPelatih() {
     var s = getSession();
     return !!s && s.role === 'pelatih';
+  }
+
+  // Hak akses pelatih yang sedang login (default semua aktif; Superadmin
+  // dapat mematikan lewat Pengaturan > Pelatih).
+  function hakPelatih(kunci) {
+    var s = getSession();
+    if (!s || s.role !== 'pelatih') return true;
+    var c = EkskulStore.find('coaches', s.userId);
+    if (!c || !c.hak_akses) return true;
+    return c.hak_akses[kunci] !== false;
   }
 
   // true bila penulisan data diizinkan: belum ada sesi (proses publik:
@@ -635,6 +753,9 @@ var EkskulAuth = (function () {
         if (!siswa.password_hash) {
           throw new Error('Akun siswa ini belum memiliki kata sandi. Hubungi Superadmin untuk membuat akun.');
         }
+        if (siswa.status === 'menunggu') {
+          throw new Error('Akun menunggu persetujuan. Silakan tunggu persetujuan pelatih atau Superadmin.');
+        }
         if (siswa.status === 'nonaktif') {
           throw new Error('Akun Anda dinonaktifkan. Hubungi Superadmin.');
         }
@@ -680,6 +801,7 @@ var EkskulAuth = (function () {
     isViewer: isViewer,
     isSiswa: isSiswa,
     isPelatih: isPelatih,
+    hakPelatih: hakPelatih,
     canWrite: canWrite,
     requireRole: requireRole,
     normalizeUsername: normalizeUsername,
@@ -938,6 +1060,41 @@ var EkskulData = (function () {
     });
   }
 
+  /* ---------- Riwayat aktivitas pengelolaan (untuk Superadmin) ----------
+     Setiap aksi pengelolaan user (tambah/edit/reset/toggle/hapus/approve)
+     dicatat: siapa, kapan, aksi, dan targetnya. */
+  function catatAktivitas(aksi, target, detail) {
+    var s = (typeof EkskulAuth !== 'undefined' && EkskulAuth && EkskulAuth.getSession)
+      ? EkskulAuth.getSession() : null;
+    try {
+      EkskulStore.insert('activity_log', {
+        aksi: String(aksi || ''),
+        target: String(target || ''),
+        detail: String(detail || ''),
+        user_id: s ? (s.userId || '') : '',
+        user_nama: s ? (s.nama || '') : 'Proses publik',
+        peran: s ? (s.role || '') : 'publik',
+        waktu: new Date().toISOString()
+      });
+    } catch (e) {}
+    return true;
+  }
+
+  function riwayatAktivitas(limit) {
+    var rows = EkskulStore.all('activity_log').slice().sort(function (a, b) {
+      return String(b.waktu || b.dibuat_pada || '') < String(a.waktu || a.dibuat_pada || '') ? -1 : 1;
+    });
+    return limit ? rows.slice(0, limit) : rows;
+  }
+
+  // Hapus data siswa TETAPI pertahankan penilaian/absensi/pertandingannya
+  // sebagai riwayat (dipakai Pengelola User Pelatih — sesuai aturan:
+  // data tersebut tetap tersimpan sebagai riwayat).
+  function hapusSiswaPertahankanRiwayat(siswaId) {
+    EkskulStore.remove('students', siswaId);
+    return true;
+  }
+
   return {
     sekolahAktif: sekolahAktif,
     semuaSekolah: semuaSekolah,
@@ -958,7 +1115,10 @@ var EkskulData = (function () {
     penilaianSiswa: penilaianSiswa,
     absensiSiswa: absensiSiswa,
     pertandinganSiswa: pertandinganSiswa,
-    hapusDataSiswa: hapusDataSiswa
+    hapusDataSiswa: hapusDataSiswa,
+    hapusSiswaPertahankanRiwayat: hapusSiswaPertahankanRiwayat,
+    catatAktivitas: catatAktivitas,
+    riwayatAktivitas: riwayatAktivitas
   };
 })();
 

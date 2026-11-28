@@ -25,8 +25,11 @@ var EkskulApp = (function () {
     pelatih: [
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
       { id: 'penilaian', label: 'Input Penilaian', short: 'Nilai', icon: 'clipboard', bottom: true },
-      { id: 'riwayat-penilaian', label: 'Riwayat Penilaian', short: 'Riwayat', icon: 'calendar', bottom: true },
-      { id: 'profil', label: 'Profil', short: 'Profil', icon: 'user', bottom: true }
+      { id: 'riwayat-penilaian', label: 'Riwayat Penilaian', short: 'Riwayat', icon: 'calendar' },
+      { id: 'absensi', label: 'Input Absensi', short: 'Absensi', icon: 'calendar', bottom: true, hak: 'absensi' },
+      { id: 'pertandingan', label: 'Input Pertandingan', short: 'Lomba', icon: 'trophy', bottom: true, hak: 'pertandingan' },
+      { id: 'pengelola-user', label: 'Pengelola User', short: 'User', icon: 'users', hak: 'pengelola_user' },
+      { id: 'profil', label: 'Profil', short: 'Profil', icon: 'user' }
     ],
     sekolah: [
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
@@ -63,7 +66,15 @@ var EkskulApp = (function () {
   }
 
   function menus() {
-    return MENUS[session && session.role] || [];
+    var list = MENUS[session && session.role] || [];
+    // Menu pelatih yang haknya dimatikan Superadmin hilang dari navigasi
+    // dan ditolak di tingkat logika (canAccess memakai daftar ini).
+    if (session && session.role === 'pelatih' && typeof EkskulAuth !== 'undefined' && EkskulAuth && EkskulAuth.hakPelatih) {
+      list = list.filter(function (m) {
+        return !m.hak || EkskulAuth.hakPelatih(m.hak);
+      });
+    }
+    return list;
   }
 
   function menuById(id) {
@@ -364,15 +375,23 @@ var EkskulApp = (function () {
       }
     });
     register('absensi', {
-      title: session.role === 'superadmin' ? 'Input Absensi' : (session.role === 'siswa' ? 'Kehadiran Saya' : 'Absensi'),
+      title: session.role === 'superadmin' || session.role === 'pelatih' ? 'Input Absensi' :
+        (session.role === 'siswa' ? 'Kehadiran Saya' : 'Absensi'),
       render: function (root) {
         EkskulPages.absensi(root);
       }
     });
     register('pertandingan', {
-      title: session.role === 'siswa' ? 'Pertandingan Saya' : 'Result Pertandingan',
+      title: session.role === 'siswa' ? 'Pertandingan Saya' :
+        (session.role === 'pelatih' ? 'Input Pertandingan' : 'Result Pertandingan'),
       render: function (root) {
         EkskulPages.pertandingan(root);
+      }
+    });
+    register('pengelola-user', {
+      title: 'Pengelola User',
+      render: function (root) {
+        EkskulPages.pengelolaUser(root);
       }
     });
     register('profil', {
