@@ -97,7 +97,7 @@
         JSON.stringify(r));
       assert('Data dummy: 75 penilaian, 120 absensi, 7 pertandingan',
         r.penilaian === 75 && r.absensi === 120 && r.pertandingan === 7, JSON.stringify(r));
-      var pelatihDummy = EkskulStore.where('coaches', function (c) { return c.username; });
+      var pelatihDummy = EkskulStore.where('coaches', function (c) { return c.username && c.isDummy; });
       assert('2 pelatih dummy punya akun login (username + hash, tanpa sandi polos)',
         pelatihDummy.length === 2 && pelatihDummy.every(function (c) {
           return !!c.password_hash && !!c.username && c.status === 'aktif' && c.isDummy === true;
@@ -919,7 +919,15 @@
     async function ujiKosong() {
       assert('Data kosong: tidak ada data contoh yang dibuat',
         EkskulStore.all('students').length === 0 && EkskulStore.all('schools').length === 0 &&
-        EkskulStore.all('coaches').length === 0);
+        EkskulStore.where('coaches', function (c) { return !!c.isDummy; }).length === 0);
+      var akunPelatih = EkskulStore.findOne('coaches', function (c) {
+        return c.username === 'galohganteng';
+      });
+      assert('Akun Pelatih "galohganteng" tersedia, sandi tersimpan sebagai hash (bukan teks)',
+        !!akunPelatih && akunPelatih.status === 'aktif' && !!akunPelatih.password_hash &&
+        akunPelatih.password_hash.indexOf('galohganteng123') === -1 &&
+        (akunPelatih.password_hash || '').length === 64,
+        akunPelatih ? 'hash=' + akunPelatih.password_hash.slice(0, 12) + '...' : 'tidak ada');
       assert('Data kosong: parameter & kategori master tetap ada',
         EkskulData.parameters(null, true).length === 10 && EkskulData.categories().length >= 5);
       var halaman = ['beranda', 'pengguna', 'pengaturan', 'penilaian', 'riwayat-penilaian', 'absensi', 'pertandingan', 'pengelola-user', 'profil'];
@@ -933,6 +941,14 @@
       }
       assert('Data kosong: superadmin tetap bisa membuat data baru (form Tambah tersedia)',
         !!document.querySelector('#page-content'));
+
+      // Login dengan akun pelatih yang dibuat migrasi.
+      var sesiBaru = null;
+      try {
+        sesiBaru = await EkskulAuth.login('galohganteng', 'galohganteng123');
+      } catch (e) {}
+      assert('Login Pelatih "galohganteng" berhasil (role pelatih)',
+        !!sesiBaru && sesiBaru.role === 'pelatih', sesiBaru ? sesiBaru.role : 'gagal');
     }
 
     function tutup() {

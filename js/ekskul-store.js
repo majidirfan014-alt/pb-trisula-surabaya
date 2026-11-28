@@ -463,6 +463,34 @@ var EkskulStore = (function () {
     }
   }
 
+  // Migrasi sekali jalan: membuat akun Pelatih Ekskul "galohganteng" bila
+  // belum ada. Kata sandi disimpan sebagai hash (tidak pernah teks polos).
+  // Idempoten; bila akun dihapus manual, flag mencegah pembuatan ulang.
+  function migrasiAkunPelatih() {
+    try {
+      if (localStorage.getItem(PREFIX + 'akun_pelatih_v1') === '1') return;
+      var sudahAda = read('coaches').some(function (c) {
+        return c && String(c.username || '').trim().toLowerCase() === 'galohganteng';
+      });
+      if (!sudahAda) {
+        var coaches = read('coaches');
+        coaches.push({
+          id: 'coach_galohganteng',
+          nama: 'Pelatih Ekskul',
+          kontak: '',
+          sekolah_ids: [],
+          username: 'galohganteng',
+          password_hash: 'bdeec0dbb541997ad4d03c0deeccd3161faf729b3c31c6ccfc82b33573c9b6e9',
+          password_salt: 'd28945a6b50d1a75ec7e3ac60bac8c45',
+          status: 'aktif',
+          dibuat_pada: new Date().toISOString()
+        });
+        rawWrite('coaches', coaches);
+      }
+      localStorage.setItem(PREFIX + 'akun_pelatih_v1', '1');
+    } catch (e) {}
+  }
+
   function init() {
     var params = read('parameters');
     if (!params.length) {
@@ -477,6 +505,7 @@ var EkskulStore = (function () {
       }));
     }
     migrasiData();
+    migrasiAkunPelatih();
     return Promise.resolve(true);
   }
 
