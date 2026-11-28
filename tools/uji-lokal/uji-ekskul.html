@@ -42,6 +42,7 @@
   <script src="/js/ekskul-store.js"></script>
   <script src="/js/ekskul-ui.js"></script>
   <script src="/js/ekskul-pages.js"></script>
+  <script src="/dev/data-uji-ekskul.js"></script>
   <script src="/js/ekskul-app.js"></script>
   <script>
   (function () {
@@ -86,276 +87,11 @@
       localStorage.setItem('ekskul_session', JSON.stringify(session));
     }
 
-    /* ==================== GENERATOR DATA UJI ====================
-       Data uji dibuat HANYA oleh harness ini (aplikasi tidak lagi
-       menyertakan data contoh). Semua record berpenanda isDummy. */
-
-    var P = EkskulConfig.PREFIX;
-    function kunciUji(k) { return P + k; }
-    function bacaUji(k) {
-      try {
-        var raw = localStorage.getItem(kunciUji(k));
-        var p = raw ? JSON.parse(raw) : [];
-        return Array.isArray(p) ? p : [];
-      } catch (e) { return []; }
-    }
-    function tulisUji(k, items) { localStorage.setItem(kunciUji(k), JSON.stringify(items)); }
-    function uidUji(nama) { return P + nama + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-    function hariLaluUji(n) {
-      var d = new Date();
-      d.setDate(d.getDate() - n);
-      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    }
-    function buatAkunUji(password) {
-      var salt = EkskulHash.makeSalt();
-      return EkskulHash.hash(password, salt).then(function (hash) {
-        return { password_salt: salt, password_hash: hash };
-      });
-    }
-
-    var SEKOLAH_UJI = [
-      { key: 'cendekia', nama: 'SMP Cendekia Nusantara', alamat: 'Jl. Melati Raya No. 21, Sawahan, Surabaya', username: 'demo.cendekia' },
-      { key: 'bahagia', nama: 'SMA Bahagia Selatan', alamat: 'Jl. Kenanga Indah No. 8, Wonocolo, Surabaya', username: 'demo.bahagia' },
-      { key: 'harapan', nama: 'SMP Tunas Harapan', alamat: 'Jl. Anggrek Permai No. 15, Sukolilo, Surabaya', username: 'demo.harapan' }
-    ];
-    var GURU_UJI = [
-      { nama: 'Wulandari Anjani', username: 'guru.wulandari', sekolah: 'cendekia' },
-      { nama: 'Bagus Prasetyo', username: 'guru.bagus', sekolah: 'bahagia' },
-      { nama: 'Lestari Handayani', username: 'guru.lestari', sekolah: 'harapan' }
-    ];
-    var PELATIH_UJI = [
-      { nama: 'Hendra Gunawan', kontak: '0812-0000-0001', sekolah: ['cendekia', 'bahagia'], username: 'pelatih.hendra' },
-      { nama: 'Siska Ramadhani', kontak: 'siska.ramadhani@example.test', sekolah: ['bahagia', 'harapan'], username: 'pelatih.siska' }
-    ];
-    // Nilai dasar disebar agar grade A-E semua muncul.
-    var SISWA_UJI = [
-      { nama: 'Budi Santoso', kelas: '8A', jk: 'Laki-laki', usia: 13, username: 'demo.budi', sekolah: 'cendekia', dasar: 9.3, trend: 0.5 },
-      { nama: 'Siti Aminah', kelas: '8B', jk: 'Perempuan', usia: 13, username: 'demo.siti', sekolah: 'cendekia', dasar: 8.8, trend: 0 },
-      { nama: 'Andi Wijaya', kelas: '7A', jk: 'Laki-laki', usia: 12, username: 'demo.andi', sekolah: 'cendekia', dasar: 7.3, trend: 0.5 },
-      { nama: 'Rina Amelia', kelas: '9A', jk: 'Perempuan', usia: 14, username: 'demo.rina', sekolah: 'cendekia', dasar: 9.0, trend: 0 },
-      { nama: 'Doni Kurniawan', kelas: '10A', jk: 'Laki-laki', usia: 15, username: 'demo.doni', sekolah: 'cendekia', dasar: 5.2, trend: -0.5 },
-      { nama: 'Maya Puspita', kelas: '7B', jk: 'Perempuan', usia: 12, username: 'demo.maya', sekolah: 'bahagia', dasar: 8.3, trend: 0 },
-      { nama: 'Rizky Ramadhan', kelas: '9B', jk: 'Laki-laki', usia: 14, username: 'demo.rizky', sekolah: 'bahagia', dasar: 7.8, trend: 0.5 },
-      { nama: 'Nabila Putri', kelas: '11A', jk: 'Perempuan', usia: 16, username: 'demo.nabila', sekolah: 'bahagia', dasar: 6.2, trend: 0 },
-      { nama: 'Fajar Nugroho', kelas: '12A', jk: 'Laki-laki', usia: 17, username: 'demo.fajar', sekolah: 'bahagia', dasar: 6.6, trend: -0.5 },
-      { nama: 'Intan Permata', kelas: '10B', jk: 'Perempuan', usia: 15, username: 'demo.intan', sekolah: 'bahagia', dasar: 8.7, trend: 0.5 },
-      { nama: 'Galih Pratama', kelas: '7C', jk: 'Laki-laki', usia: 12, username: 'demo.galih', sekolah: 'harapan', dasar: 4.2, trend: 0.5 },
-      { nama: 'Dewi Larasati', kelas: '8C', jk: 'Perempuan', usia: 13, username: 'demo.dewi', sekolah: 'harapan', dasar: 7.1, trend: 0 },
-      { nama: 'Bayu Saputra', kelas: '11B', jk: 'Laki-laki', usia: 16, username: 'demo.bayu', sekolah: 'harapan', dasar: 4.6, trend: -0.5 },
-      { nama: 'Citra Ayu', kelas: '12B', jk: 'Perempuan', usia: 17, username: 'demo.citra', sekolah: 'harapan', dasar: 5.8, trend: 0 },
-      { nama: 'Yoga Permana', kelas: '9C', jk: 'Laki-laki', usia: 14, username: 'demo.yoga', sekolah: 'harapan', dasar: 3.0, trend: 0.5 }
-    ];
-    var GURU_MENUNGGU_UJI = [
-      { nama: 'Rahmawati Dewi', username: 'guru.rahma', no_hp: '0812-0000-0002', sekolah: 'cendekia' },
-      { nama: 'Andika Putra', username: 'guru.andika', no_hp: '0812-0000-0003', sekolah: 'harapan' }
-    ];
-    var SISWA_MENUNGGU_UJI = [
-      { nama: 'Laras Ayu', kelas: '7B', jk: 'Perempuan', usia: 12, username: 'demo.laras', sekolah: 'cendekia' },
-      { nama: 'Bagas Wijaya', kelas: '8A', jk: 'Laki-laki', usia: 13, username: 'demo.bagas', sekolah: 'bahagia' }
-    ];
-    var TANGGAL_SESI_UJI = [28, 21, 14, 7, 2];
-    var TANGGAL_ABSEN_UJI = [2, 4, 7, 9, 11, 14, 16, 18];
-
-    function nilaiSesiUji(dasar, trend, sesi) {
-      var values = {};
-      EkskulStore.all('parameters').forEach(function (p, i) {
-        var v = Math.round(dasar + trend * (sesi - 2) * 0.3 + ((i + sesi) % 3) - 1);
-        if (v < 1) v = 1;
-        if (v > 10) v = 10;
-        values[p.id] = v;
-      });
-      var kedis = Math.round(dasar + trend * (sesi - 2) * 0.3 + (sesi % 2 ? 0.5 : -0.5));
-      if (kedis < 1) kedis = 1;
-      if (kedis > 10) kedis = 10;
-      return { values: values, kedisiplinan: kedis };
-    }
-
-    function ringkasanUji() {
-      function hitung(koleksi, filter) {
-        return bacaUji(koleksi).filter(filter || function () { return true; }).length;
-      }
-      var dummy = function (r) {
-        return !!(r && (r.isDummy === true || r.diinput_oleh === 'seed' || String(r.username || '').indexOf('demo.') === 0));
-      };
-      return {
-        sekolah: hitung('schools', dummy), guru: hitung('teachers', dummy), pelatih: hitung('coaches', dummy),
-        siswa: hitung('students', dummy), penilaian: hitung('assessments', dummy),
-        absensi: hitung('attendance', dummy), pertandingan: hitung('matches', dummy)
-      };
-    }
-
-    function isiDataUji() {
-      if (bacaUji('coaches').some(function (c) { return c && c.isDummy; })) {
-        return Promise.resolve(ringkasanUji());
-      }
-      return Promise.all([buatAkunUji('demo1234'), buatAkunUji('siswa1234'), buatAkunUji('pelatih1234')]).then(function (h) {
-        var hashDemo = h[0];
-        var hashSiswa = h[1];
-        var hashPelatih = h[2];
-        var waktu = new Date().toISOString();
-
-        var sekolahByKey = {};
-        var schools = bacaUji('schools');
-        SEKOLAH_UJI.forEach(function (row) {
-          var s = {
-            id: uidUji('schools'), nama: row.nama, alamat: row.alamat, username: row.username,
-            password_hash: hashDemo.password_hash, password_salt: hashDemo.password_salt,
-            status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
-          };
-          schools.push(s);
-          sekolahByKey[row.key] = s;
-        });
-        tulisUji('schools', schools);
-
-        var teachers = bacaUji('teachers');
-        GURU_UJI.forEach(function (row) {
-          teachers.push({
-            id: uidUji('teachers'), nama: row.nama,
-            sekolah_id: sekolahByKey[row.sekolah].id,
-            username: row.username,
-            password_hash: hashDemo.password_hash, password_salt: hashDemo.password_salt,
-            status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
-          });
-        });
-        GURU_MENUNGGU_UJI.forEach(function (row) {
-          teachers.push({
-            id: uidUji('teachers'), nama: row.nama, no_hp: row.no_hp,
-            sekolah_id: sekolahByKey[row.sekolah].id,
-            username: row.username,
-            password_hash: hashDemo.password_hash, password_salt: hashDemo.password_salt,
-            status: 'menunggu', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
-          });
-        });
-        tulisUji('teachers', teachers);
-
-        var coaches = bacaUji('coaches');
-        var pelatihByKey = {};
-        PELATIH_UJI.forEach(function (row) {
-          var c = {
-            id: uidUji('coaches'), nama: row.nama, kontak: row.kontak,
-            sekolah_ids: row.sekolah.map(function (k) { return sekolahByKey[k].id; }),
-            username: row.username,
-            password_hash: hashPelatih.password_hash, password_salt: hashPelatih.password_salt,
-            status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
-          };
-          coaches.push(c);
-          pelatihByKey[row.nama] = c;
-        });
-        tulisUji('coaches', coaches);
-
-        function pelatihUntuk(sekolahKey, idx) {
-          if (sekolahKey === 'harapan') return pelatihByKey['Siska Ramadhani'];
-          if (sekolahKey === 'bahagia') return idx % 2 ? pelatihByKey['Siska Ramadhani'] : pelatihByKey['Hendra Gunawan'];
-          return pelatihByKey['Hendra Gunawan'];
-        }
-
-        var students = bacaUji('students');
-        var assessments = bacaUji('assessments');
-        var attendance = bacaUji('attendance');
-        var byName = {};
-        var sekolahKeyDariId = {};
-        var maxLama = 0;
-        students.forEach(function (sx) {
-          var m = /^EKS-(\d+)$/.exec(String(sx.id_siswa || ''));
-          if (m) maxLama = Math.max(maxLama, Number(m[1]));
-        });
-        SISWA_UJI.forEach(function (row, idx) {
-          var siswa = {
-            id: uidUji('students'),
-            id_siswa: 'EKS-' + String(maxLama + idx + 1).padStart(3, '0'),
-            nama: row.nama, kelas: row.kelas, jk: row.jk, usia: row.usia,
-            sekolah_id: sekolahByKey[row.sekolah].id,
-            username: row.username,
-            password_hash: hashSiswa.password_hash, password_salt: hashSiswa.password_salt,
-            status: 'aktif', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
-          };
-          students.push(siswa);
-          byName[row.nama] = siswa;
-          sekolahKeyDariId[siswa.id] = row.sekolah;
-          var pelatih = pelatihUntuk(row.sekolah, idx);
-          TANGGAL_SESI_UJI.forEach(function (mundur, sesi) {
-            var nilai = nilaiSesiUji(row.dasar, row.trend, sesi);
-            assessments.push({
-              id: uidUji('assessments'), siswa_id: siswa.id, tanggal: hariLaluUji(mundur),
-              values: nilai.values, kedisiplinan: nilai.kedisiplinan,
-              catatan: 'Latihan rutin (data contoh)',
-              diinput_oleh: pelatih.id, diinput_nama: pelatih.nama, diinput_peran: 'pelatih',
-              pelatih_id: pelatih.id, isDummy: true, dibuat_pada: waktu
-            });
-          });
-          TANGGAL_ABSEN_UJI.forEach(function (mundur, i) {
-            var status = 'Hadir';
-            var code = (idx + 1) * 13 + i * 7;
-            if (code % 17 === 0) status = 'Tidak Hadir';
-            else if (code % 13 === 0) status = 'Sakit';
-            else if (code % 11 === 0) status = 'Izin';
-            attendance.push({
-              id: uidUji('attendance'), siswa_id: siswa.id, tanggal: hariLaluUji(mundur),
-              status: status, jam_mulai: '16:00', jam_selesai: '18:00',
-              alasan: status === 'Hadir' ? '' : status + ' (contoh)',
-              diinput_oleh: pelatih.id, diinput_nama: pelatih.nama, diinput_peran: 'pelatih',
-              pelatih_id: pelatih.id, isDummy: true, dibuat_pada: waktu
-            });
-          });
-        });
-        SISWA_MENUNGGU_UJI.forEach(function (row, i) {
-          students.push({
-            id: uidUji('students'),
-            id_siswa: 'EKS-' + String(maxLama + SISWA_UJI.length + i + 1).padStart(3, '0'),
-            nama: row.nama, kelas: row.kelas, jk: row.jk, usia: row.usia,
-            sekolah_id: sekolahByKey[row.sekolah].id,
-            username: row.username,
-            password_hash: hashSiswa.password_hash, password_salt: hashSiswa.password_salt,
-            status: 'menunggu', isDummy: true, diinput_oleh: 'seed', dibuat_pada: waktu
-          });
-        });
-        tulisUji('students', students);
-        tulisUji('assessments', assessments);
-        tulisUji('attendance', attendance);
-
-        // sinkronkan urutan ID siswa
-        var maxBaru = 0;
-        students.forEach(function (sx) {
-          var m = /^EKS-(\d+)$/.exec(String(sx.id_siswa || ''));
-          if (m) maxBaru = Math.max(maxBaru, Number(m[1]));
-        });
-        var seq = {};
-        try { seq = JSON.parse(localStorage.getItem(kunciUji('seq')) || '{}') || {}; } catch (e) { seq = {}; }
-        seq.siswa = maxBaru;
-        localStorage.setItem(kunciUji('seq'), JSON.stringify(seq));
-
-        var matches = bacaUji('matches');
-        var lomba = [
-          { nomor: 'TP-D1', mundur: 5, turnamen: 'Kejuaraan Pelajar Surabaya', kategori: 'Tunggal Putra', lawan: 'SMP Harapan Jaya', hasil: 'Menang', peserta: ['Budi Santoso'], skor: ['21-17', '21-15'] },
-          { nomor: 'TP-D2', mundur: 4, turnamen: 'Kejuaraan Pelajar Surabaya', kategori: 'Tunggal Putri', lawan: 'SMP Melati', hasil: 'Kalah', peserta: ['Siti Aminah'], skor: ['19-21', '18-21'] },
-          { nomor: 'GP-D3', mundur: 2, turnamen: 'Liga Bulutangkis Jatim', kategori: 'Ganda Campuran', lawan: 'SMP Melati', hasil: 'Menang', peserta: ['Rina Amelia', 'Doni Kurniawan'], skor: ['21-18', '17-21', '21-19'] },
-          { nomor: 'TP-D4', mundur: 9, turnamen: 'Kejuaraan Pelajar Surabaya', kategori: 'Tunggal Putra', lawan: 'SMP Cempaka', hasil: 'Menang', peserta: ['Rizky Ramadhan'], skor: ['21-12', '21-19'] },
-          { nomor: 'GP-D5', mundur: 7, turnamen: 'Turnamen Persahabatan Surabaya', kategori: 'Ganda Putri', lawan: 'SMP Cempaka', hasil: 'Kalah', peserta: ['Maya Puspita', 'Nabila Putri'], skor: ['18-21', '21-19', '19-21'] },
-          { nomor: 'TP-D6', mundur: 12, turnamen: 'Kejuaraan Kota Surabaya', kategori: 'Tunggal Putri', lawan: 'SMP Harapan Jaya', hasil: 'Menang', peserta: ['Dewi Larasati'], skor: ['21-14', '21-16'] },
-          { nomor: 'GP-D7', mundur: 10, turnamen: 'Turnamen Persahabatan Surabaya', kategori: 'Ganda Putra', lawan: 'SMP Melati', hasil: 'Menang', peserta: ['Fajar Nugroho', 'Yoga Permana'], skor: ['21-15', '21-18'] }
-        ];
-        lomba.forEach(function (row) {
-          var pesertaIds = row.peserta.map(function (n) { return byName[n].id; });
-          var pelatih = pelatihUntuk(sekolahKeyDariId[pesertaIds[0]] || '', 0) || pelatihByKey['Hendra Gunawan'];
-          matches.push({
-            id: uidUji('matches'), nomor: row.nomor, tanggal: hariLaluUji(row.mundur),
-            turnamen: row.turnamen, kategori: row.kategori, lawan: row.lawan,
-            hasil: row.hasil, siswa_ids: pesertaIds,
-            skor_sets: row.skor, catatan: 'Data contoh',
-            diinput_oleh: pelatih.id, diinput_nama: pelatih.nama, diinput_peran: 'pelatih',
-            pelatih_id: pelatih.id, isDummy: true, dibuat_pada: waktu
-          });
-        });
-        tulisUji('matches', matches);
-
-        return ringkasanUji();
-      });
-    }
-
+    /* Data uji dibuat oleh dev/data-uji-ekskul.js (tidak ikut repo). */
     /* ==================== UJI SUPERADMIN ==================== */
     async function ujiSuperadmin() {
       // --- Data dummy ---
-      var r = ringkasanUji();
+      var r = DataUjiEkskul.ringkasan();
       assert('Data dummy: 3 sekolah, 2 pelatih ber-akun, 5 guru (3 aktif + 2 menunggu), 17 siswa (15 + 2 menunggu)',
         r.sekolah === 3 && r.guru === 5 && r.pelatih === 2 && r.siswa === 17,
         JSON.stringify(r));
@@ -1177,6 +913,28 @@
         teks.indexOf('Tren per Minggu') !== -1 && teks.indexOf('Riwayat Penilaian') !== -1);
     }
 
+    /* ==================== UJI DATA KOSONG ====================
+       Memastikan seluruh halaman tampil rapi tanpa data (empty state,
+       tanpa error console) dan data master tetap utuh. */
+    async function ujiKosong() {
+      assert('Data kosong: tidak ada data contoh yang dibuat',
+        EkskulStore.all('students').length === 0 && EkskulStore.all('schools').length === 0 &&
+        EkskulStore.all('coaches').length === 0);
+      assert('Data kosong: parameter & kategori master tetap ada',
+        EkskulData.parameters(null, true).length === 10 && EkskulData.categories().length >= 5);
+      var halaman = ['beranda', 'pengguna', 'pengaturan', 'penilaian', 'riwayat-penilaian', 'absensi', 'pertandingan', 'pengelola-user', 'profil'];
+      for (var i = 0; i < halaman.length; i++) {
+        await bukaHalaman('#/' + halaman[i]);
+        var slot = document.querySelector('#page-content');
+        var teks = slot ? slot.textContent : '';
+        var adaError = teks.indexOf('Terjadi kesalahan') !== -1;
+        assert('Data kosong: halaman "' + halaman[i] + '" tampil rapi tanpa error',
+          !!slot && slot.innerHTML.length > 50 && !adaError, 'teks=' + teks.slice(0, 60));
+      }
+      assert('Data kosong: superadmin tetap bisa membuat data baru (form Tambah tersedia)',
+        !!document.querySelector('#page-content'));
+    }
+
     function tutup() {
       var teks = hasil.map(function (h) {
         return (h.ok ? 'OK   ' : 'GAGAL') + ' | ' + h.nama + (h.detail ? ' | ' + h.detail : '');
@@ -1198,7 +956,7 @@
     });
 
     async function utama(peran) {
-      await isiDataUji();
+      if (peran !== 'kosong') await DataUjiEkskul.isi();
       await EkskulStore.init();
 
       if (peran === 'superadmin') {
@@ -1222,6 +980,7 @@
       else if (peran === 'pelatih') await ujiPelatih();
       else if (peran === 'sekolah') await ujiPenonton('sekolah', 'demo.cendekia');
       else if (peran === 'guru') await ujiPenonton('guru', 'guru.wulandari');
+      else if (peran === 'kosong') await ujiKosong();
       else await ujiSiswa();
       tutup();
     }

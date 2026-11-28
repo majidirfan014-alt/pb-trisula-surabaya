@@ -48,6 +48,7 @@
   <script src="/js/kategori.js"></script>
   <script src="/js/jadwal.js"></script>
   <script src="/js/docs.js"></script>
+  <script src="/js/landing-store.js"></script>
   <script src="/js/pages-coach.js"></script>
   <script src="/js/pages-assistant.js"></script>
   <script src="/js/pages-athlete.js"></script>
@@ -947,6 +948,29 @@
         !!document.querySelector('#rj-atlet'));
     }
 
+    /* ==================== UJI DATA KOSONG ====================
+       Pastikan seluruh halaman tampil rapi dengan data kosong (empty state
+       tanpa error) dan data master tetap utuh. */
+    async function ujiKosong() {
+      assert('Data kosong: tidak ada data uji yang dibuat',
+        Store.all('athletes').length === 0);
+      assert('Data kosong: master tetap utuh (9 sesi jadwal, 3 lokasi aktif, parameter)',
+        Jadwal.semua().length === 9 && Picker.masterAktif().length === 3 &&
+        Store.all('log_parameters').length > 0 && Store.all('test_types').length > 0);
+      assert('Data kosong: akun Superadmin tersedia untuk login',
+        !!Store.findOne('users', function (u) { return u.role === 'pelatih_kepala'; }));
+      var halaman = ['beranda', 'daftar-atlet', 'kehadiran', 'tes-fisik', 'logbook',
+        'monitoring', 'pertandingan', 'pengguna', 'keuangan', 'landing-page', 'setting'];
+      for (var i = 0; i < halaman.length; i++) {
+        await bukaHalaman('#/' + halaman[i]);
+        var isi = document.querySelector('#page-content');
+        var teks = isi ? isi.textContent : '';
+        assert('Data kosong: halaman "' + halaman[i] + '" tampil rapi tanpa error',
+          !!isi && isi.innerHTML.length > 40 && teks.indexOf('Terjadi kesalahan') === -1,
+          teks.slice(0, 60));
+      }
+    }
+
     function tutup() {
       var teks = hasil.map(function (h) {
         return (h.ok ? 'OK   ' : 'GAGAL') + ' | ' + h.nama + (h.detail ? ' | ' + h.detail : '');
@@ -968,7 +992,7 @@
     });
 
     async function utama(peran) {
-      if (peran !== 'asisten') {
+      if (peran !== 'asisten' && peran !== 'kosong') {
         siapkanDataKotor();
       }
       await new Promise(function (resolve) {
@@ -983,8 +1007,9 @@
       if (peran === 'asisten') {
         var sudah = Store.findOne('users', function (u) { return u.username === 'asistenuji'; });
         if (!sudah) {
+          var pwUji = 'uji' + Math.random().toString(36).slice(2, 10);
           await Auth.createUser({
-            nama: 'Asisten Uji', username: 'asistenuji', password: 'rahasia123',
+            nama: 'Asisten Uji', username: 'asistenuji', password: pwUji,
             role: 'asisten', no_hp: '081234567890'
           });
           sudah = Store.findOne('users', function (u) { return u.username === 'asistenuji'; });
@@ -1012,6 +1037,7 @@
       await tunda(150);
       if (peran === 'asisten') await ujiAsisten();
       else if (peran === 'atlet') await ujiAtlet();
+      else if (peran === 'kosong') await ujiKosong();
       else await ujiSuperadmin();
       tutup();
     }

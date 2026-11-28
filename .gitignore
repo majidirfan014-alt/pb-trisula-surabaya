@@ -27,3 +27,9 @@ tools/uji-lokal/server.err
 
 .vercel
 .env*
+
+# Backup data (berisi data klub - JANGAN ikut ke repository)
+backup/
+
+# Berkas pengembangan/dev (seed, utilitas) - tidak dimuat aplikasi & tidak di-deploy
+dev/

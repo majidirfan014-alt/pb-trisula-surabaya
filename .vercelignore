@@ -6,3 +6,6 @@ firestore.rules
 firestore.indexes.json
 .gitignore
 .vercelignore
+
+backup/
+dev/

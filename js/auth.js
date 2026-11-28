@@ -408,13 +408,13 @@ var Auth = (function () {
     return hasil;
   }
 
-  // Akun contoh dari versi sebelumnya. Dipakai HANYA untuk verifikasi saat
-  // pembersihan data contoh (dicocokkan lewat hash kata sandinya, bukan teks).
+  // Akun contoh dari versi sebelumnya. Dipakai HANYA untuk pencocokan saat
+  // pembersihan data contoh (username + nama + peran — tanpa kata sandi).
   var DATA_CONTOH = [
-    { nama: 'Raka Wijaya', username: 'asisten', password: 'asisten123', role: 'asisten' },
-    { nama: 'Budi Santoso', username: 'budi', password: 'atlet123', role: 'atlet' },
-    { nama: 'Siti Rahma', username: 'siti', password: 'atlet123', role: 'atlet' },
-    { nama: 'Andi Pratama', username: 'andi', password: 'atlet123', role: 'atlet' }
+    { nama: 'Raka Wijaya', username: 'asisten', role: 'asisten' },
+    { nama: 'Budi Santoso', username: 'budi', role: 'atlet' },
+    { nama: 'Siti Rahma', username: 'siti', role: 'atlet' },
+    { nama: 'Andi Pratama', username: 'andi', role: 'atlet' }
   ];
 
   // Menghapus sisa data contoh dari penyimpanan lama (lokal maupun yang
@@ -459,13 +459,9 @@ var Auth = (function () {
       bersihkanPenandaContoh();
       return Promise.resolve(0);
     }
-    return Promise.all(kandidat.map(function (k) {
-      return hashPassword(k.def.password, k.user.password_salt).then(function (hash) {
-        return hash === k.user.password_hash ? k.user : null;
-      });
-    })).then(function (hasil) {
-      var userIds = hasil.filter(Boolean).map(function (u) {
-        return u.id;
+    return Promise.resolve().then(function () {
+      var userIds = kandidat.map(function (k) {
+        return k.user.id;
       });
       if (userIds.length) {
         var idAtlet = {};
@@ -523,6 +519,140 @@ var Auth = (function () {
     });
   }
 
+  /* ---------- Pembersihan data dummy sekali jalan (flag pbts_bersih_v1) ----------
+     Hanya menghapus data yang terkonfirmasi dummy/tanpa pemilik:
+     - akun & atlet uji terkonfirmasi (atlet_uji_*, "Atlet Aktif Uji", trisu),
+     - batch data contoh 9 Okt 2026 (id ..._mv1081...),
+     - record berpenanda isDummy / diinput_oleh 'seed',
+     - lokasi lama nonaktif (lok_default_*),
+     - sisa data contoh modul Ekstrakurikuler.
+     TIDAK menyentuh data nyata, data master (jadwal, lokasi aktif, parameter,
+     kategori, grade, hak akses, landing), dan akun Superadmin. Idempoten. */
+  function migrasiBersihData() {
+    try {
+      if (localStorage.getItem(CONFIG.PREFIX + 'bersih_v1') === '1') return;
+      var USER_UJI = ['atlet_uji_a', 'atlet_uji_b', 'trisu'];
+      var fidHapus = [];
+
+      function kumpulkanFid(r) {
+        if (!r || typeof r !== 'object') return;
+        Object.keys(r).forEach(function (k) {
+          var v = r[k];
+          if (typeof v === 'string' && /^f_[a-z0-9_]+$/.test(v)) fidHapus.push(v);
+          else if (v && typeof v === 'object' && !Array.isArray(v)) {
+            Object.keys(v).forEach(function (k2) {
+              if (typeof v[k2] === 'string' && /^f_[a-z0-9_]+$/.test(v[k2])) fidHapus.push(v[k2]);
+            });
+          }
+        });
+      }
+
+      function sampah(r) {
+        return !!(r && (r.isDummy === true || r.diinput_oleh === 'seed' ||
+          String(r.id || '').indexOf('_mv1081') !== -1));
+      }
+
+      // Akun uji terkonfirmasi.
+      var userIdHapus = [];
+      Store.all('users').forEach(function (u) {
+        if (u && USER_UJI.indexOf(String(u.username || '').toLowerCase()) !== -1) {
+          userIdHapus.push(u.id);
+          kumpulkanFid(u);
+        }
+      });
+
+      // Atlet uji terkonfirmasi + turunannya.
+      var idAtletHapus = [];
+      Store.all('athletes').forEach(function (a) {
+        if (a && (a.nama === 'Atlet Aktif Uji' || USER_UJI.indexOf(String(a.username || '').toLowerCase()) !== -1)) {
+          if (a.id_atlet) idAtletHapus.push(a.id_atlet);
+          kumpulkanFid(a);
+        }
+      });
+      function milikUji(v) {
+        return !!v && idAtletHapus.indexOf(v) !== -1;
+      }
+
+      Store.all('attendance').forEach(kumpulkanFid);
+      Store.all('pembayaran').forEach(kumpulkanFid);
+      Store.all('keuangan_pembayaran').forEach(kumpulkanFid);
+
+      // Record sampah di seluruh koleksi utama.
+      ['attendance', 'logbook_entries', 'physical_tests', 'matches', 'monitoring',
+        'absensi_asisten', 'pembayaran', 'keuangan_tagihan', 'keuangan_pembayaran',
+        'keuangan_rekening'].forEach(function (k) {
+        Store.removeWhere(k, function (r) {
+          if (sampah(r)) return true;
+          return milikUji(r && (r.id_atlet || r.id_atlet_2 || r.idAtlet));
+        });
+      });
+      Store.removeWhere('keuangan_audit', function (r) {
+        return !!(r && (sampah(r) || r.aksi === 'Data Contoh'));
+      });
+      Store.removeWhere('users', function (u) {
+        return userIdHapus.indexOf(u.id) !== -1;
+      });
+      Store.removeWhere('athletes', function (a) {
+        return idAtletHapus.indexOf(a.id_atlet) !== -1;
+      });
+
+      // Lokasi lama nonaktif terkonfirmasi (nama + pola ID lama) — master
+      // lokasi aktif dan data lokasi lain tetap utuh.
+      var LOKASI_LAMA_HAPUS = ['lapangan utama', 'lapangan 2', 'gor surabaya'];
+      Store.removeWhere('lokasi_latihan', function (l) {
+        return l && String(l.id || '').indexOf('lok_default_') === 0 &&
+          LOKASI_LAMA_HAPUS.indexOf(String(l.nama || '').trim().toLowerCase()) !== -1;
+      });
+
+      // Sisa data contoh modul Ekstrakurikuler.
+      if (typeof EkskulSeed !== 'undefined' && EkskulSeed && EkskulSeed.hapusDataDummy) {
+        try { EkskulSeed.hapusDataDummy(); } catch (e) {}
+      }
+      try {
+        var logRaw = localStorage.getItem('ekskul_activity_log');
+        var log = logRaw ? JSON.parse(logRaw) : [];
+        if (Array.isArray(log)) {
+          localStorage.setItem('ekskul_activity_log', JSON.stringify(log.filter(function (r) {
+            return !(r && (r.isDummy === true || r.diinput_oleh === 'seed'));
+          })));
+        }
+      } catch (e) {}
+
+      // Reset penghitung ID: lanjutkan dari nomor tertinggi yang masih ada.
+      var maxNo = 0;
+      Store.all('athletes').forEach(function (a) {
+        var m = /^TRS(\d+)$/.exec(String(a && a.id_atlet || ''));
+        if (m) maxNo = Math.max(maxNo, Number(m[1]));
+      });
+      Store.resetSeq('atlet', maxNo);
+      try {
+        var seqRaw = localStorage.getItem('ekskul_seq');
+        var seqE = seqRaw ? JSON.parse(seqRaw) : {};
+        var maxS = 0;
+        var siswaE = JSON.parse(localStorage.getItem('ekskul_students') || '[]');
+        if (Array.isArray(siswaE)) {
+          siswaE.forEach(function (sx) {
+            var m = /^EKS-(\d+)$/.exec(String(sx && sx.id_siswa || ''));
+            if (m) maxS = Math.max(maxS, Number(m[1]));
+          });
+        }
+        seqE.siswa = maxS;
+        localStorage.setItem('ekskul_seq', JSON.stringify(seqE));
+      } catch (e) {}
+
+      // Best-effort: hapus berkas IndexedDB yang hanya dipakai record terhapus.
+      if (fidHapus.length && typeof FileStore !== 'undefined' && FileStore && FileStore.hapus) {
+        var unik = {};
+        fidHapus.forEach(function (f) { unik[f] = true; });
+        Object.keys(unik).forEach(function (f) {
+          try { FileStore.hapus(f); } catch (e) {}
+        });
+      }
+
+      localStorage.setItem(CONFIG.PREFIX + 'bersih_v1', '1');
+    } catch (e) {}
+  }
+
   function bersihkanPenandaContoh() {
     try {
       var hapus = [];
@@ -551,6 +681,7 @@ var Auth = (function () {
     migrasiAkunAdmin: migrasiAkunAdmin,
     dedupAkun: dedupAkun,
     hapusDataContoh: hapusDataContoh,
+    migrasiBersihData: migrasiBersihData,
     seed: seed
   };
 })();

@@ -176,115 +176,10 @@ var Keuangan = (function () {
     return Store.all(K_REKENING).filter(function (r) { return r.aktif !== false; });
   }
 
-  /* ==================== DUMMY DATA ==================== */
-
-  var BUKTI_DUMMY = 'data:image/svg+xml;charset=utf-8,' +
-    encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200">' +
-      '<rect width="320" height="200" fill="#e6eefb"/><rect x="20" y="20" width="280" height="160" fill="#fff" stroke="#0b3d91"/>' +
-      '<text x="160" y="70" text-anchor="middle" font-family="Arial" font-size="16" fill="#0b3d91">BUKTI TRANSFER CONTOH</text>' +
-      '<text x="160" y="100" text-anchor="middle" font-family="Arial" font-size="12" fill="#64748b">Data contoh (isDummy)</text>' +
-      '<text x="160" y="130" text-anchor="middle" font-family="Arial" font-size="12" fill="#64748b">Rp 150.000 - Transfer</text></svg>');
-
-  function muatDataDummy() {
-    var atlet = Utils.sortBy(Store.all('athletes'), 'nama', 'asc').slice(0, 3);
-    if (!atlet.length) {
-      return { ok: false, pesan: 'Belum ada atlet untuk data contoh. Tambahkan atlet terlebih dahulu.' };
-    }
-    if (!rekeningAktif().length) {
-      Store.insert(K_REKENING, {
-        id: 'rek_dummy_1', nama_bank: 'BCA', no_rekening: '1234567890',
-        atas_nama: 'PB Trisula Surabaya', aktif: true, isDummy: true
-      });
-    }
-    var now = todayISO();
-    var bulanIni = now.slice(0, 7);
-    var d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    var bulanLalu = d.toISOString().slice(0, 7);
-    var dibuat = new Date().toISOString();
-
-    // Tagihan SPP bulan lalu & bulan ini untuk tiap atlet (maks 3 atlet).
-    atlet.forEach(function (a, i) {
-      [bulanLalu, bulanIni].forEach(function (bln, j) {
-        Store.insert(K_TAGIHAN, {
-          id: 'kt_dummy_t' + i + '_' + j,
-          id_atlet: a.id_atlet,
-          periode: bln,
-          jenis: 'SPP',
-          jumlah: 150000,
-          jatuh_tempo: bln + '-10',
-          status: 'belum',
-          keterangan: 'Iuran SPP (data contoh)',
-          isDummy: true,
-          dibuat_pada: dibuat
-        });
-      });
-    });
-
-    // Riwayat pembayaran yang sudah diterima (atas nama atlet pertama).
-    var tLalu = Store.find(K_TAGIHAN, 'kt_dummy_t0_0');
-    if (tLalu) {
-      Store.insert(K_BAYAR, {
-        id: 'kb_dummy_1',
-        tagihan_id: tLalu.id,
-        id_atlet: tLalu.id_atlet,
-        jumlah: tLalu.jumlah,
-        tanggal: bulanLalu + '-12',
-        metode: 'transfer',
-        no_ref: 'TRX-DEMO-001',
-        bukti: { data: BUKTI_DUMMY, nama: 'bukti-contoh.svg', tipe: 'image/svg+xml' },
-        status: 'diterima',
-        catatan: '',
-        kuitansi: nomorKuitansi(bulanLalu + '-12'),
-        oleh_verif: 'Pengurus (demo)',
-        waktu_verif: dibuat,
-        isDummy: true,
-        dibuat_pada: dibuat
-      });
-      Store.update(K_TAGIHAN, tLalu.id, { status: 'lunas' });
-    }
-
-    // Antrean verifikasi (bukti menunggu persetujuan pengurus).
-    var tIni = Store.find(K_TAGIHAN, 'kt_dummy_t0_1');
-    if (tIni) {
-      Store.insert(K_BAYAR, {
-        id: 'kb_dummy_2',
-        tagihan_id: tIni.id,
-        id_atlet: tIni.id_atlet,
-        jumlah: tIni.jumlah,
-        tanggal: now,
-        metode: 'transfer',
-        no_ref: 'TRX-DEMO-002',
-        bukti: { data: BUKTI_DUMMY, nama: 'bukti-contoh.svg', tipe: 'image/svg+xml' },
-        status: 'menunggu',
-        catatan: '',
-        kuitansi: '',
-        isDummy: true,
-        dibuat_pada: dibuat
-      });
-      Store.update(K_TAGIHAN, tIni.id, { status: 'menunggu' });
-    }
-
-    // Tagihan pertandingan yang belum dibayar untuk tiap atlet.
-    atlet.forEach(function (a, i) {
-      Store.insert(K_TAGIHAN, {
-        id: 'kt_dummy_pg' + i,
-        id_atlet: a.id_atlet,
-        periode: bulanIni,
-        jenis: 'Pertandingan',
-        jumlah: 75000,
-        jatuh_tempo: bulanIni + '-20',
-        status: 'belum',
-        keterangan: 'Kontribusi pertandingan (data contoh)',
-        isDummy: true,
-        dibuat_pada: dibuat
-      });
-    });
-
-    catatAudit('Data Contoh', 'Data contoh keuangan dimuat.', 'Sistem');
-    return { ok: true, pesan: 'Data contoh berhasil dimuat.' };
-  }
-
+  /* ==================== DATA CONTOH ====================
+     Kode pembuat data contoh dipindahkan ke dev/seed-keuangan.js (tidak
+     dimuat aplikasi). Pembersihan sisa data contoh dilakukan otomatis oleh
+     Auth.migrasiBersihData() dan hapusDataDummy() di bawah. */
   function hapusDataDummy() {
     var nTagihan = 0, nBayar = 0, nRek = 0;
     Store.all(K_BAYAR).forEach(function (p) {
@@ -838,8 +733,6 @@ var Keuangan = (function () {
 
     root.innerHTML = '<div class="page">' +
       UI.pageHeader('Keuangan & Iuran', 'Kelola tagihan, verifikasi pembayaran, dan laporan keuangan atlet.',
-        '<button type="button" class="btn btn-secondary" data-k-dummy="1">Muat Data Contoh</button>' +
-        '<button type="button" class="btn btn-ghost" data-k-dummy-hapus="1">Hapus Data Dummy</button>' +
         '<button type="button" class="btn" data-k-tambah="1">Tambah Tagihan</button>') +
       '<div id="k-ringkasan">' + headerBar() + '</div>' +
       '<div class="card">' +
@@ -931,20 +824,6 @@ var Keuangan = (function () {
             isiTab();
             UI.toast('Pembayaran ditolak.', 'success');
           });
-        return;
-      }
-      if (e.target.closest('[data-k-dummy]')) {
-        var hasil = muatDataDummy();
-        UI.toast(hasil.pesan, hasil.ok ? 'success' : 'danger');
-        root.querySelector('#k-ringkasan').innerHTML = headerBar();
-        isiTab();
-        return;
-      }
-      if (e.target.closest('[data-k-dummy-hapus]')) {
-        var h = hapusDataDummy();
-        UI.toast('Data contoh dihapus (' + h.tagihan + ' tagihan, ' + h.bayar + ' pembayaran).', 'success');
-        root.querySelector('#k-ringkasan').innerHTML = headerBar();
-        isiTab();
         return;
       }
       if (e.target.closest('[data-k-ekspor-xlsx]')) {

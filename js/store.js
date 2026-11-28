@@ -249,6 +249,13 @@ var Store = (function () {
   // Pembersihan sisa data contoh dari penyimpanan lama (idempoten, hanya
   // menyentuh akun/data contoh yang terverifikasi, bukan data asli).
   function bersihkanDataContoh() {
+    // Pembersihan data dummy sekali jalan (flag pbts_bersih_v1) — berjalan
+    // SEBELUM sinkron cloud sehingga data dummy tidak terunggah kembali.
+    try {
+      if (typeof Auth !== 'undefined' && Auth && typeof Auth.migrasiBersihData === 'function') {
+        Auth.migrasiBersihData();
+      }
+    } catch (e) {}
     if (typeof Auth === 'undefined' || !Auth || typeof Auth.hapusDataContoh !== 'function') {
       return Promise.resolve();
     }
