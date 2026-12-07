@@ -243,44 +243,174 @@
   padding: 6px 0 10px;
 }
 
-/* --- Slider penilaian 1-10 ----------------------------------------------- */
-.slider-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 12px;
-  align-items: center;
+/* --- Input Penilaian: kartu siswa dengan form nilai di dalamnya --------- */
+.pp-alat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pp-ringkasan {
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: #fff;
-  margin-bottom: 10px;
-}
-
-.slider-row .slider-label {
-  grid-column: 1 / -1;
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--ink-soft);
-  margin: 0;
-}
-
-.slider-row input[type="range"] {
-  width: 100%;
-  accent-color: var(--primary-700);
-  height: 28px;
-}
-
-.slider-row .slider-angka {
-  min-width: 46px;
-  text-align: center;
-  font-weight: 800;
-  font-size: 1.15rem;
-  color: var(--primary-800);
   background: var(--primary-50);
   border: 1px solid var(--primary-100);
   border-radius: 10px;
-  padding: 6px 8px;
+  font-size: 0.92rem;
+  color: var(--primary-900);
+}
+
+.pp-daftar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kartu-siswa {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.kartu-siswa.terpilih {
+  border-color: var(--primary-700);
+  box-shadow: 0 6px 18px rgba(11, 61, 145, 0.12);
+}
+
+.kartu-kepala {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+
+.kartu-centang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+
+.kartu-centang input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary-700);
+  cursor: pointer;
+}
+
+.kartu-identitas {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.kartu-identitas b {
+  font-size: 0.98rem;
+  color: var(--ink);
+}
+
+.kartu-identitas span {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.kartu-tanda {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.kartu-hitung {
+  font-size: 0.8rem;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kartu-panah {
+  display: inline-flex;
+  transition: transform 0.25s ease;
+  color: var(--muted);
+}
+
+.kartu-siswa.buka .kartu-panah {
+  transform: rotate(-90deg);
+}
+
+/* Accordion: tinggi beranimasi halus saat kartu dibuka. */
+.kartu-isi {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.28s ease;
+}
+
+.kartu-siswa.buka .kartu-isi {
+  grid-template-rows: 1fr;
+}
+
+.kartu-isi-dalam {
+  overflow: hidden;
+  min-height: 0;
+  padding: 0 14px;
+}
+
+.kartu-siswa.buka .kartu-isi-dalam {
+  padding-bottom: 14px;
+}
+
+.kartu-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  padding-top: 4px;
+}
+
+@media (min-width: 900px) {
+  .kartu-grid {
+    grid-template-columns: repeat(3, 1fr);
+    align-items: start;
+  }
+}
+
+.bagian-judul {
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: var(--primary-900);
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--primary-100);
+}
+
+/* Tombol simpan melekat di bagian bawah (di atas navigasi bawah HP). */
+.pp-aksi-sticky {
+  position: sticky;
+  bottom: calc(var(--bottomnav-h) + env(safe-area-inset-bottom, 0px) + 12px);
+  z-index: 45;
+  margin-top: 16px;
+  padding: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.12);
+}
+
+@media (min-width: 1024px) {
+  .pp-aksi-sticky {
+    bottom: 16px;
+    max-width: 560px;
+    margin-left: auto;
+    margin-right: auto;
+  }
 }
 
 /* --- Pemilih siswa dengan pencarian + centang ---------------------------- */
@@ -436,25 +566,111 @@
   color: var(--muted);
 }
 
-/* --- Grid kartu pilihan ganda (siswa terpilih) --------------------------- */
-.terpilih-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+/* --- Jurnal Harian: kartu ajakan + tampilan HP/desktop ------------------- */
+.hanya-hp {
+  display: block;
 }
 
-.terpilih-chip {
-  display: inline-flex;
+.jurnal-kartu {
+  display: block;
+}
+
+.jurnal-tabel {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .hanya-hp {
+    display: none;
+  }
+  .jurnal-kartu {
+    display: none;
+  }
+  .jurnal-tabel {
+    display: block;
+  }
+}
+
+.kartu-ajak {
+  border-color: var(--primary-700);
+  box-shadow: 0 6px 18px rgba(11, 61, 145, 0.1);
+}
+
+/* --- Cetak / Unduh PDF jurnal ------------------------------------------- */
+.cetak-jurnal {
+  background: #fff;
+  color: var(--ink);
+  padding: 8px 4px;
+}
+
+.cetak-kepala {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  background: var(--primary-50);
-  border: 1px solid var(--primary-100);
-  color: var(--primary-800);
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 0.86rem;
+  gap: 14px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 2px solid var(--primary-800);
+}
+
+.cetak-judul {
+  font-size: 1.15rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  color: var(--primary-900);
+  margin: 0 0 4px;
+}
+
+.cetak-tabel {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.cetak-tabel th,
+.cetak-tabel td {
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+  font-size: 0.92rem;
+}
+
+.cetak-tabel th {
+  width: 170px;
+  background: var(--bg);
   font-weight: 700;
+}
+
+.cetak-foto-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.cetak-foto img {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  cursor: zoom-in;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .cetak-jurnal,
+  .cetak-jurnal * {
+    visibility: visible;
+  }
+  .cetak-jurnal {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 0;
+  }
+  .cetak-foto img {
+    cursor: default;
+  }
 }
 
 /* --- Detail hasil pertandingan ------------------------------------------- */
@@ -811,37 +1027,6 @@
 
 .skala10-mati {
   background: var(--bg, #f1f5f9);
-}
-
-/* ============ Panel nilai per siswa ============ */
-
-.panel-siswa {
-  border: 1px solid var(--line, #e2e8f0);
-  border-radius: var(--radius-sm, 12px);
-  padding: 14px;
-  margin-bottom: 14px;
-  background: var(--card, #fff);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-}
-
-.panel-siswa-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line, #e2e8f0);
-}
-
-.panel-siswa-head .grow {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.panel-siswa-head span {
-  font-size: 0.82rem;
-  color: var(--muted);
 }
 
 /* ============ Pengaturan: hak akses & preview grade ============ */

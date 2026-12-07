@@ -50,7 +50,7 @@ var EkskulConfig = {
     { huruf: 'E', label: 'Sangat Kurang', min: 0 }
   ],
   // Hak akses tampilan untuk role penonton (Sekolah, Guru, Siswa).
-  HAK_AKSES_KEYS: ['penilaian', 'grade', 'rincian', 'tren', 'catatan', 'absensi', 'pertandingan'],
+  HAK_AKSES_KEYS: ['penilaian', 'grade', 'rincian', 'tren', 'catatan', 'absensi', 'pertandingan', 'jurnal'],
   HAK_AKSES_LABEL: {
     penilaian: 'Penilaian (persentase)',
     grade: 'Grade',
@@ -58,7 +58,8 @@ var EkskulConfig = {
     tren: 'Tren per Minggu',
     catatan: 'Catatan Pelatih',
     absensi: 'Absensi',
-    pertandingan: 'Result Pertandingan'
+    pertandingan: 'Result Pertandingan',
+    jurnal: 'Jurnal Harian'
   },
   // Role yang boleh menulis data (selain proses publik pendaftaran).
   // Pelatih Ekskul = kontrol penuh (setara Superadmin).
@@ -1156,18 +1157,24 @@ var EkskulSettings = (function () {
     return simpanGrade(defaults().grade);
   }
 
-  // Hak akses tampilan role penonton. Default semua aktif.
+  // Hak akses tampilan role penonton. Default semua aktif,
+  // kecuali "Jurnal Harian" untuk Siswa (default nonaktif).
+  function defaultHak(role, bagian) {
+    return !(role === 'siswa' && bagian === 'jurnal');
+  }
+
   function hakAkses(role, bagian) {
     if (role === 'superadmin' || role === 'pelatih') return true;
     var s = get().hak_akses[role] || {};
-    return s[bagian] !== false;
+    if (s[bagian] !== undefined) return s[bagian] !== false;
+    return defaultHak(role, bagian);
   }
 
   function hakAksesRole(role) {
     var s = get().hak_akses[role] || {};
     var out = {};
     EkskulConfig.HAK_AKSES_KEYS.forEach(function (k) {
-      out[k] = s[k] !== false;
+      out[k] = s[k] !== undefined ? (s[k] !== false) : defaultHak(role, k);
     });
     return out;
   }

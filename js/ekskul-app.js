@@ -37,18 +37,21 @@ var EkskulApp = (function () {
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
       { id: 'penilaian', label: 'Penilaian', short: 'Nilai', icon: 'clipboard', bottom: true },
       { id: 'absensi', label: 'Absensi', short: 'Absensi', icon: 'calendar', bottom: true },
+      { id: 'jurnal', label: 'Jurnal Harian', short: 'Jurnal', icon: 'clipboard', hakTampil: 'jurnal' },
       { id: 'pertandingan', label: 'Result Pertandingan', short: 'Lomba', icon: 'trophy', bottom: true }
     ],
     guru: [
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
       { id: 'penilaian', label: 'Penilaian', short: 'Nilai', icon: 'clipboard', bottom: true },
       { id: 'absensi', label: 'Absensi', short: 'Absensi', icon: 'calendar', bottom: true },
+      { id: 'jurnal', label: 'Jurnal Harian', short: 'Jurnal', icon: 'clipboard', hakTampil: 'jurnal' },
       { id: 'pertandingan', label: 'Result Pertandingan', short: 'Lomba', icon: 'trophy', bottom: true }
     ],
     siswa: [
       { id: 'beranda', label: 'Beranda', short: 'Beranda', icon: 'home', bottom: true },
       { id: 'penilaian', label: 'Penilaian Saya', short: 'Nilai', icon: 'clipboard', bottom: true },
       { id: 'absensi', label: 'Kehadiran Saya', short: 'Absensi', icon: 'calendar', bottom: true },
+      { id: 'jurnal', label: 'Jurnal Harian', short: 'Jurnal', icon: 'clipboard', hakTampil: 'jurnal' },
       { id: 'pertandingan', label: 'Pertandingan Saya', short: 'Lomba', icon: 'trophy', bottom: true },
       { id: 'profil', label: 'Profil', short: 'Profil', icon: 'user', bottom: true }
     ]
@@ -76,6 +79,13 @@ var EkskulApp = (function () {
         return !m.hak || EkskulAuth.hakPelatih(m.hak);
       });
     }
+    // Menu berbasis saklar hak akses tampilan (mis. "Jurnal Harian" untuk
+    // role penonton) hilang dari navigasi bila saklarnya nonaktif.
+    list = list.filter(function (m) {
+      if (!m.hakTampil) return true;
+      if (typeof EkskulSettings === 'undefined' || !EkskulSettings) return true;
+      return EkskulSettings.hakAkses(session && session.role, m.hakTampil);
+    });
     return list;
   }
 
@@ -383,6 +393,12 @@ var EkskulApp = (function () {
         (session.role === 'siswa' ? 'Kehadiran Saya' : 'Absensi'),
       render: function (root) {
         EkskulPages.absensi(root);
+      }
+    });
+    register('jurnal', {
+      title: 'Jurnal Harian',
+      render: function (root) {
+        EkskulPages.jurnal(root);
       }
     });
     register('pertandingan', {

@@ -316,31 +316,190 @@ var EkskulUI = (function () {
     });
   }
 
-  /* --- Slider nilai 1-10 -------------------------------------------------- */
-  function sliderRow(name, label, value) {
-    var v = Number(value);
-    if (!isFinite(v)) v = 5;
-    if (v < 1) v = 1;
-    if (v > 10) v = 10;
-    return '<div class="slider-row" data-slider-row="' + Utils.esc(name) + '">' +
-      '<p class="slider-label">' + Utils.esc(label) + '</p>' +
-      '<input type="range" min="1" max="10" step="1" value="' + v + '" data-slider="' + Utils.esc(name) + '" aria-label="' + Utils.esc(label) + '">' +
-      '<span class="slider-angka" data-slider-angka="' + Utils.esc(name) + '">' + v + '</span>' +
+  /* --- Komponen unggah foto (Jurnal Harian) -------------------------------- */
+  // Maks 3 foto JPG/PNG/WEBP. File asli maksimal 10 MB, otomatis dikompres
+  // (lebar maks ~1600px) hingga di bawah 2 MB. Pratinjau kecil + tombol Hapus.
+  var MAKS_FOTO = 3;
+  var MAKS_FILE = 10 * 1024 * 1024;
+  var TARGET_KOMPRES = 2 * 1024 * 1024;
+
+  function kompresFoto(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file) return reject(new Error('Pilih file gambar terlebih dahulu.'));
+      var tipe = String(file.type || '').toLowerCase();
+      if (['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].indexOf(tipe) === -1) {
+        return reject(new Error('Format file harus JPG, PNG, atau WEBP.'));
+      }
+      if (file.size > MAKS_FILE) {
+        return reject(new Error('Ukuran file maksimal 10 MB.'));
+      }
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error('File gambar tidak dapat dibaca.'));
+      };
+      img.onload = function () {
+        try {
+          var lebar = img.naturalWidth || 1200;
+          var tinggi = img.naturalHeight || 900;
+          var skala = Math.min(1, 1600 / Math.max(lebar, 1));
+          var hasil = null;
+          var kualitas = 0.85;
+          function gambarUlang(faktor, kual, selesai) {
+            var w = Math.max(1, Math.round(lebar * skala * faktor));
+            var h = Math.max(1, Math.round(tinggi * skala * faktor));
+            var canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            var ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            canvas.toBlob(function (blob) {
+              if (!blob) return selesai(null);
+              selesai(blob);
+            }, 'image/jpeg', kual);
+          }
+          function langkah(faktor) {
+            gambarUlang(faktor, kualitas, function (blob) {
+              if (!blob) {
+                URL.revokeObjectURL(url);
+                return reject(new Error('Gagal mengompres gambar.'));
+              }
+              if (blob.size <= TARGET_KOMPRES || kualitas <= 0.5) {
+                if (blob.size > TARGET_KOMPRES && faktor > 0.5) {
+                  kualitas = 0.75;
+                  return langkah(faktor * 0.7);
+                }
+                hasil = blob;
+                URL.revokeObjectURL(url);
+                return resolve({
+                  blob: hasil,
+                  nama: String(file.name || 'foto.jpg').replace(/\.[^.]+$/, '') + '.jpg',
+                  tipe: 'image/jpeg',
+                  ukuran: hasil.size
+                });
+              }
+              kualitas = Math.max(0.5, kualitas - 0.15);
+              langkah(faktor);
+            });
+          }
+          langkah(1);
+        } catch (e) {
+          URL.revokeObjectURL(url);
+          reject(new Error('Gagal memproses gambar.'));
+        }
+      };
+      img.src = url;
+    });
+  }
+
+  function uploadFotoHtml(id, opts) {
+    opts = opts || {};
+    return '<div class="upload-foto" data-up-foto="' + Utils.esc(id) + '">' +
+      '<div class="upload-foto-grid" data-up-list></div>' +
+      '<button type="button" class="upload-box" data-up-pick="' + Utils.esc(id) + '">' +
+      '<span class="upload-icon">' + UI.icon('plus', 22) + '</span>' +
+      '<span class="upload-text">Pilih foto (JPG/PNG/WEBP, maks ' + MAKS_FOTO + ')</span>' +
+      '</button>' +
+      '<input type="file" class="doc-input" data-up-input="' + Utils.esc(id) + '" accept="image/jpeg,image/png,image/webp" hidden>' +
+      '<div class="upload-spin-wrap" data-up-spin hidden><span class="upload-spin" aria-hidden="true"></span> Mengompres foto...</div>' +
+      '<div class="field-error" data-up-err></div>' +
+      '<div class="help">' + Utils.esc(opts.help || 'File asli maksimal 10 MB, otomatis dikompres di bawah 2 MB.') + '</div>' +
       '</div>';
   }
 
-  function bindSliders(root) {
-    var host = root || document;
-    if (host.getAttribute && host.getAttribute('data-slider-bound')) return;
-    if (host.setAttribute) host.setAttribute('data-slider-bound', '1');
-    host.addEventListener('input', function (e) {
-      var slider = e.target.closest ? e.target.closest('[data-slider]') : null;
-      if (!slider) return;
-      var name = slider.getAttribute('data-slider');
-      var angka = host.querySelector('[data-slider-angka="' + name + '"]');
-      if (angka) angka.textContent = slider.value;
+  // items: [{ fid | url, nama }] — preview + hapus. onChange(items) dipanggil
+  // setiap penambahan/penghapusan. Spinner SELALU berhenti (sukses/gagal).
+  function bindUploadFoto(host, items, onChange) {
+    var root = host.querySelector('[data-up-foto]');
+    if (!root) return;
+    var list = root.querySelector('[data-up-list]');
+    var input = root.querySelector('[data-up-input]');
+    var pick = root.querySelector('[data-up-pick]');
+    var spin = root.querySelector('[data-up-spin]');
+    var err = root.querySelector('[data-up-err]');
+    var data = items || [];
+
+    function gambar() {
+      list.innerHTML = data.map(function (f, i) {
+        var src = f.url || f.preview || '';
+        return '<div class="upload-foto-item">' +
+          (src ? '<img src="' + Utils.esc(src) + '" alt="' + Utils.esc(f.nama || 'foto') + '">'
+            : '<span class="upload-icon">' + UI.icon('clipboard', 22) + '</span>') +
+          '<button type="button" class="btn btn-sm btn-danger upload-foto-hapus" data-up-hapus="' + i + '">' +
+          UI.icon('trash', 16) + '</button>' +
+          '</div>';
+      }).join('');
+      list.querySelectorAll('[data-up-hapus]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var i = Number(btn.getAttribute('data-up-hapus'));
+          var f = data[i];
+          if (f && f.fid && typeof FileStore !== 'undefined') FileStore.hapus(f.fid);
+          if (f && f.url && f.url.indexOf('blob:') === 0) URL.revokeObjectURL(f.url);
+          data.splice(i, 1);
+          gambar();
+          if (onChange) onChange(data);
+        });
+      });
+      if (pick) pick.hidden = data.length >= MAKS_FOTO;
+    }
+
+    if (pick) {
+      pick.addEventListener('click', function () {
+        err.textContent = '';
+        input.click();
+      });
+    }
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (data.length >= MAKS_FOTO) {
+        err.textContent = 'Maksimal ' + MAKS_FOTO + ' foto.';
+        return;
+      }
+      err.textContent = '';
+      if (spin) spin.hidden = false;
+      if (pick) pick.disabled = true;
+      kompresFoto(file).then(function (hasil) {
+        var simpan = (typeof FileStore !== 'undefined' && FileStore)
+          ? FileStore.simpan(hasil.blob, { nama: hasil.nama, tipe: hasil.tipe, ukuran: hasil.ukuran })
+          : Promise.resolve({ fid: '', nama: hasil.nama, tipe: hasil.tipe, ukuran: hasil.ukuran });
+        return simpan.then(function (ref) {
+          data.push({
+            fid: ref.fid || '',
+            nama: ref.nama || hasil.nama,
+            tipe: ref.tipe || hasil.tipe,
+            ukuran: ref.ukuran || hasil.ukuran,
+            url: URL.createObjectURL(hasil.blob)
+          });
+        });
+      }).then(function () {
+        if (spin) spin.hidden = true;
+        if (pick) pick.disabled = false;
+        gambar();
+        if (onChange) onChange(data);
+      }, function (e) {
+        if (spin) spin.hidden = true;
+        if (pick) pick.disabled = false;
+        err.textContent = (e && e.message) || 'Gagal memproses foto.';
+      });
     });
+
+    gambar();
+    return {
+      get: function () { return data; },
+      set: function (arr) {
+        data = (arr || []).map(function (f) {
+          return { fid: f.fid || '', nama: f.nama || 'foto', tipe: f.tipe || '', ukuran: f.ukuran || 0, url: f.url || '' };
+        });
+        gambar();
+      }
+    };
   }
+
 
   /* --- Pemilih siswa: pencarian lalu centang ------------------------------ */
   // opts: { id, label, siswa: [], selected: [], multiple: true, help }
@@ -549,16 +708,6 @@ var EkskulUI = (function () {
     };
   }
 
-  /* --- Kumpulan siswa terpilih (chip) ------------------------------------- */
-  function chipsSiswa(ids) {
-    if (!ids || !ids.length) return '<span class="muted small">Belum ada siswa dipilih.</span>';
-    return '<div class="terpilih-chips">' + ids.map(function (id) {
-      var s = EkskulData.siswaById(id);
-      if (!s) return '';
-      return '<span class="terpilih-chip">' + Utils.esc(s.nama) + ' · ' + Utils.esc(s.id_siswa || '') + '</span>';
-    }).join('') + '</div>';
-  }
-
   return {
     loadChart: loadChart,
     drawLine: drawLine,
@@ -571,12 +720,12 @@ var EkskulUI = (function () {
     pctGrade: pctGrade,
     skala10: skala10,
     bindSkala10: bindSkala10,
-    sliderRow: sliderRow,
-    bindSliders: bindSliders,
+    kompresFoto: kompresFoto,
+    uploadFotoHtml: uploadFotoHtml,
+    bindUploadFoto: bindUploadFoto,
     pickerHtml: pickerHtml,
     bindPicker: bindPicker,
     comboHtml: comboHtml,
-    bindCombo: bindCombo,
-    chipsSiswa: chipsSiswa
+    bindCombo: bindCombo
   };
 })();

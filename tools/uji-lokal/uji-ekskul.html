@@ -39,6 +39,7 @@
 
   <script src="/js/utils.js"></script>
   <script src="/js/ui.js"></script>
+  <script src="/js/filestore.js"></script>
   <script src="/js/ekskul-store.js"></script>
   <script src="/js/ekskul-ui.js"></script>
   <script src="/js/ekskul-pages.js"></script>
@@ -329,7 +330,7 @@
         opsiSekolah.indexOf('Cendekia') !== -1 && opsiSekolah.indexOf('Bahagia') !== -1 &&
         opsiSekolah.indexOf('Harapan') !== -1, opsiSekolah);
 
-      // --- Input penilaian multi-siswa dengan pemilih angka 1-10 ---
+      // ============ INPUT PENILAIAN: form nilai DI DALAM kartu siswa ============
       var tanggal = new Date();
       var iso = tanggal.getFullYear() + '-' + String(tanggal.getMonth() + 1).padStart(2, '0') + '-' + String(tanggal.getDate()).padStart(2, '0');
       isiNilai(document.querySelector('#pp-tanggal'), iso);
@@ -341,32 +342,49 @@
       var siswaCendekia = EkskulStore.where('students', function (s) {
         return s.status !== 'nonaktif' && s.sekolah_id === sekolahCendekia.id;
       }).slice(0, 2);
-      siswaCendekia.forEach(function (s) {
-        var box = document.querySelector('.picker[data-picker="pp-siswa"] input[type="checkbox"][value="' + s.id + '"]');
-        klik(box);
-      });
-      await tunda(150);
-      var panel = document.querySelectorAll('[data-panel-siswa]');
-      assert('Panel nilai muncul terpisah untuk tiap siswa terpilih',
-        panel.length === 2, 'panel=' + panel.length);
-      if (panel.length < 2) return;
-      assert('Panel memuat pemilih angka 1-10 (tombol bulat) + "Tidak dinilai"',
-        panel[0].querySelectorAll('.skala10-btn').length >= 10 &&
-        !!panel[0].querySelector('[data-skala10-lewat]'));
+      var kartu1 = document.querySelector('[data-kartu="' + siswaCendekia[0].id + '"]');
+      var kartu2 = document.querySelector('[data-kartu="' + siswaCendekia[1].id + '"]');
+      assert('Daftar siswa tampil sebagai kartu (bukan panel terpisah)',
+        !!kartu1 && !!kartu2 && !!document.querySelector('#pp-daftar'));
 
-      // isi nilai: klik angka 7 untuk semua parameter di panel pertama
-      var panel1 = panel[0];
-      panel1.querySelectorAll('[data-skala10-row]').forEach(function (row) {
+      // Centang satu siswa -> form muncul DI DALAM kartunya.
+      klik(kartu1.querySelector('[data-pilih-siswa]'));
+      await tunda(120);
+      assert('Centang 1 siswa: kartu terbuka + form nilai di dalam kartu itu',
+        kartu1.classList.contains('buka') &&
+        !!kartu1.querySelector('.kartu-isi-dalam [data-skala10-row]') &&
+        document.querySelectorAll('[data-kartu] .kartu-isi-dalam [data-skala10-row]').length > 0);
+      assert('Centang 1 siswa: tidak ada panel nilai terpisah di bawah daftar',
+        document.querySelectorAll('#pp-daftar .kartu-siswa .kartu-isi-dalam').length >= 1 &&
+        !document.querySelector('[data-panel-siswa]'));
+
+      // Centang siswa kedua -> form di kartu masing-masing, nilai terpisah.
+      klik(kartu2.querySelector('[data-pilih-siswa]'));
+      await tunda(120);
+      assert('Centang 2 siswa: tiap kartu punya form nilai sendiri',
+        kartu2.classList.contains('buka') &&
+        !!kartu2.querySelector('.kartu-isi-dalam [data-skala10-row]') &&
+        document.querySelectorAll('.kartu-siswa.buka').length === 2);
+      assert('Kartu memuat pemilih angka 1-10 (tombol bulat) + "Tidak dinilai"',
+        kartu1.querySelectorAll('.skala10-btn').length >= 10 &&
+        !!kartu1.querySelector('[data-skala10-lewat]'));
+
+      // Nilai kartu 1: semua parameter 7 + catatan.
+      var rows1 = kartu1.querySelectorAll('.kartu-isi-dalam [data-skala10-row]');
+      rows1.forEach(function (row) {
         if (row.querySelector('[data-skala10-lewat]').checked) return;
         klik(row.querySelector('[data-skala10="7"]'));
       });
-      var infoDipilih = panel1.querySelector('[data-skala10-info]');
+      await tunda(60);
+      var infoDipilih = rows1[0].querySelector('[data-skala10-info]');
       assert('Keterangan "Dipilih: 7" tampil pada pemilih',
         !!infoDipilih && infoDipilih.textContent.indexOf('Dipilih: 7') !== -1, infoDipilih && infoDipilih.textContent);
-      // panel kedua: satu parameter (baris pertama) ditandai "tidak dinilai"
-      var panel2 = panel[1];
-      var baris2 = panel2.querySelectorAll('[data-skala10-row]');
-      baris2.forEach(function (row, i) {
+      kartu1.querySelector('[data-catatan="catatan"]').value = 'Latihan bagus hari ini.';
+      kartu1.querySelector('[data-catatan="catatan"]').dispatchEvent(new Event('input', { bubbles: true }));
+
+      // Nilai kartu 2: parameter pertama "tidak dinilai", sisanya 8.
+      var rows2 = kartu2.querySelectorAll('.kartu-isi-dalam [data-skala10-row]');
+      rows2.forEach(function (row, i) {
         if (i === 0) {
           var lewat = row.querySelector('[data-skala10-lewat]');
           lewat.checked = true;
@@ -375,16 +393,63 @@
           klik(row.querySelector('[data-skala10="8"]'));
         }
       });
+      await tunda(60);
       assert('Tandai "tidak dinilai": tombol angka dinonaktifkan',
-        baris2[0].querySelector('.skala10-btn').disabled &&
-        baris2[0].querySelector('[data-skala10-value]').value === '');
-      panel1.querySelector('[data-catatan="catatan"]').value = 'Latihan bagus hari ini.';
+        rows2[0].querySelector('.skala10-btn').disabled &&
+        rows2[0].querySelector('[data-skala10-value]').value === '');
 
+      // Indikator kelengkapan di kepala kartu + ringkasan + tombol sticky.
+      var tanda1 = kartu1.querySelector('.kartu-tanda').textContent;
+      var tanda2 = kartu2.querySelector('.kartu-tanda').textContent;
+      assert('Lencana kelengkapan di kepala kartu (Lengkap + hitungan)',
+        tanda1.indexOf('Lengkap') !== -1 && tanda1.indexOf('dari') !== -1, tanda1);
+      assert('Ringkasan "N dari M siswa sudah lengkap" di atas daftar',
+        document.querySelector('#pp-ringkasan').textContent.indexOf('dari 2 siswa sudah lengkap') !== -1,
+        document.querySelector('#pp-ringkasan').textContent);
+      assert('Tombol sticky "Simpan Penilaian (N siswa)"',
+        document.querySelector('[data-label-simpan]').textContent.indexOf('Simpan Penilaian (2 siswa)') !== -1,
+        document.querySelector('[data-label-simpan]').textContent);
+      assert('Penghitung "N terpilih" tampil',
+        document.querySelector('#pp-count').textContent.indexOf('2 terpilih') !== -1);
+
+      // Salin nilai ke siswa lain yang belum terisi (dengan konfirmasi bila
+      // ada siswa terpilih yang sudah terisi).
+      var siswaKetiga = EkskulStore.where('students', function (s) {
+        return s.status !== 'nonaktif' && s.sekolah_id === sekolahCendekia.id &&
+          s.id !== siswaCendekia[0].id && s.id !== siswaCendekia[1].id;
+      })[0];
+      var kartu3 = document.querySelector('[data-kartu="' + siswaKetiga.id + '"]');
+      klik(kartu3.querySelector('[data-pilih-siswa]'));
+      await tunda(120);
+      klik(document.querySelector('#pp-salin'));
+      await tunda(150);
+      var adaKonfirmasiSalin = !!document.querySelector('[data-confirm]');
+      assert('Isi nilai yang sama: konfirmasi sebelum menimpa isian yang sudah ada',
+        adaKonfirmasiSalin);
+      klik(document.querySelector('[data-confirm="no"]'));
+      await tunda(150);
+      var nilaiSalin = kartu3.querySelector('[data-skala10-value]');
+      assert('Isi nilai yang sama untuk semua siswa terpilih (salin ke yang belum terisi)',
+        !!nilaiSalin && Number(nilaiSalin.value) > 0, nilaiSalin && nilaiSalin.value);
+
+      // Lepas centang pada kartu berisi nilai -> konfirmasi -> buang.
+      klik(kartu3.querySelector('[data-pilih-siswa]'));
+      await tunda(120);
+      var konfirmasiHapus = document.querySelector('.confirm-dialog-open');
+      assert('Lepas centang kartu berisi nilai: muncul konfirmasi "Hapus nilai yang sudah diisi?"',
+        !!konfirmasiHapus && konfirmasiHapus.textContent.indexOf('Hapus nilai yang sudah diisi?') !== -1);
+      klik(document.querySelector('[data-confirm="yes"]'));
+      await tunda(150);
+      assert('Konfirmasi diterima: kartu menutup dan nilai dibuang',
+        !kartu3.classList.contains('buka') && !kartu3.classList.contains('terpilih') &&
+        !kartu3.querySelector('.kartu-isi-dalam [data-skala10-row]'));
+
+      // Simpan dua siswa -> entri terpisah per siswa.
       var jumlahSebelum = EkskulStore.where('assessments', function (a) {
         return a.tanggal === iso;
       }).length;
       klik(document.querySelector('#pp-simpan'));
-      await tunda(180);
+      await tunda(200);
       var entri = EkskulStore.where('assessments', function (a) {
         return a.tanggal === iso && (a.diinput_peran === 'pelatih');
       });
@@ -399,36 +464,223 @@
         !!e2 && e2.values && e2.kedisiplinan === 8 &&
         Object.keys(e2.values).length === (EkskulData.parameters(null, true).length - 1),
         'values=' + JSON.stringify(e2 && Object.keys(e2.values).length));
+      var toastHost = document.getElementById('toast-host');
+      assert('Notifikasi "Penilaian berhasil disimpan untuk N siswa"',
+        !!toastHost && toastHost.textContent.indexOf('Penilaian berhasil disimpan untuk 2 siswa') !== -1,
+        toastHost && toastHost.textContent);
+      assert('Form kembali bersih setelah simpan (tanggal & sekolah tetap)',
+        document.querySelectorAll('.kartu-siswa.terpilih').length === 0 &&
+        document.querySelector('#pp-tanggal').value === iso &&
+        document.querySelector('#pp-sekolah').value === sekolahCendekia.id);
 
-      // --- Validasi: parameter kosong tanpa "tidak dinilai" ditolak ---
-      var siswa3 = EkskulStore.where('students', function (s) {
-        return s.status !== 'nonaktif' && s.sekolah_id === sekolahCendekia.id &&
-          s.id !== siswaCendekia[0].id && s.id !== siswaCendekia[1].id;
-      })[0];
-      var box3 = document.querySelector('.picker[data-picker="pp-siswa"] input[type="checkbox"][value="' + siswa3.id + '"]');
-      klik(box3);
+      // Sudah ada penilaian pada tanggal itu -> lencana "Sudah ada, akan diperbarui"
+      // dan simpan berikutnya memperbarui (bukan entri ganda).
+      klik(document.querySelector('[data-kartu="' + siswaCendekia[0].id + '"] [data-pilih-siswa]'));
+      await tunda(150);
+      var kartuUlang = document.querySelector('[data-kartu="' + siswaCendekia[0].id + '"]');
+      assert('Siswa yang sudah dinilai: kartu terisi otomatis + lencana "Sudah ada, akan diperbarui"',
+        kartuUlang.classList.contains('buka') &&
+        kartuUlang.querySelector('.kartu-tanda').textContent.indexOf('Sudah ada, akan diperbarui') !== -1 &&
+        kartuUlang.querySelector('[data-skala10-value]').value === '7');
+      klik(document.querySelector('#pp-simpan'));
+      await tunda(200);
+      var entriSetelah = EkskulStore.where('assessments', function (a) {
+        return a.tanggal === iso && a.siswa_id === siswaCendekia[0].id;
+      });
+      assert('Sudah ada -> diperbarui, bukan entri ganda (tetap 1 untuk siswa itu)',
+        entriSetelah.length === 1, 'entri=' + entriSetelah.length);
+
+      // Validasi: siswa terpilih tanpa nilai ditolak dengan pesan nama + bagian.
+      var kartuValidasi = document.querySelector('[data-kartu="' + siswaKetiga.id + '"]');
+      klik(kartuValidasi.querySelector('[data-pilih-siswa]'));
       await tunda(150);
       klik(document.querySelector('#pp-simpan'));
       await tunda(150);
-      var entriSetelah = EkskulStore.where('assessments', function (a) {
+      var jumlahTolak = EkskulStore.where('assessments', function (a) {
         return a.tanggal === iso;
       }).length;
-      assert('Validasi: parameter belum diisi ditolak (data tidak bertambah)',
-        entriSetelah === 2, 'entri=' + entriSetelah);
-      var toastHost = document.getElementById('toast-host');
-      assert('Pesan galat validasi tampil ("Tidak dinilai")',
-        !!toastHost && toastHost.textContent.indexOf('Tidak dinilai') !== -1);
+      var pesanTolak = (document.getElementById('toast-host') || {}).textContent || '';
+      assert('Validasi: nilai belum lengkap ditolak dengan nama siswa + bagian yang kurang',
+        jumlahTolak === 2 && pesanTolak.indexOf(siswaKetiga.nama) !== -1 &&
+        pesanTolak.indexOf('Tidak dinilai') !== -1, pesanTolak.slice(0, 160));
+      assert('Validasi: kartu yang belum lengkap otomatis terbuka',
+        document.querySelector('[data-kartu="' + siswaKetiga.id + '"]').classList.contains('buka'));
 
-      // --- Edit mode: nilai yang sudah ada masuk panel ---
+      // Edit dari Riwayat Penilaian -> kartu terisi + lencana "Sudah ada, akan diperbarui".
       await bukaHalaman('#/riwayat-penilaian');
       var tombolEdit = document.querySelector('[data-rp-edit]');
       assert('Riwayat Penilaian: tabel + tombol Edit/Hapus untuk entri sendiri',
         !!tombolEdit && !!document.querySelector('[data-rp-hapus]'));
       klik(tombolEdit);
-      await tunda(200);
-      assert('Edit membuka form dengan panel siswa (mode edit)',
-        document.querySelectorAll('[data-panel-siswa]').length === 1 &&
-        document.querySelector('#page-content').textContent.indexOf('Mode edit') !== -1);
+      await tunda(250);
+      assert('Edit membuka form dengan kartu siswa terisi (lencana "Sudah ada, akan diperbarui")',
+        document.querySelectorAll('.kartu-siswa.buka [data-skala10-row]').length > 0 &&
+        document.querySelector('#page-content').textContent.indexOf('Sudah ada, akan diperbarui') !== -1);
+
+      // ============ JURNAL HARIAN (tab di Input Absensi) ============
+      await bukaHalaman('#/absensi');
+      var tabJurnal = document.querySelector('[data-tab-abs="jurnal"]');
+      assert('Input Absensi: tab "Absensi" dan "Jurnal Harian" tersedia',
+        !!tabJurnal && !!document.querySelector('[data-tab-abs="absensi"]'));
+      var isoAbs = iso;
+      isiNilai(document.querySelector('#pa-tanggal'), isoAbs);
+      isiNilai(document.querySelector('#pa-sekolah'), sekolahCendekia.id);
+      await tunda(120);
+      // Absensi tersimpan agar "Jumlah Peserta" jurnal terisi otomatis.
+      EkskulStore.insert('attendance', {
+        siswa_id: siswaCendekia[0].id, tanggal: isoAbs, status: 'Hadir',
+        diinput_oleh: sesi.userId, diinput_nama: sesi.nama, diinput_peran: 'pelatih'
+      });
+      EkskulStore.insert('attendance', {
+        siswa_id: siswaCendekia[1].id, tanggal: isoAbs, status: 'Izin',
+        alasan_izin: 'izin keluarga',
+        diinput_oleh: sesi.userId, diinput_nama: sesi.nama, diinput_peran: 'pelatih'
+      });
+      klik(document.querySelector('[data-tab-abs="jurnal"]'));
+      await tunda(150);
+      assert('Tab Jurnal Harian: tanggal & sekolah terbawa dari tab Absensi',
+        document.querySelector('#jn-tanggal').value === isoAbs &&
+        document.querySelector('#jn-sekolah').value === sekolahCendekia.id);
+
+      // Validasi: tema wajib.
+      klik(document.querySelector('#jn-simpan'));
+      await tunda(120);
+      assert('Jurnal: tema kosong ditolak dengan pesan merah di bawah field',
+        (document.querySelector('#jn-tema-error') || {}).textContent !== '' &&
+        document.querySelector('#jn-tema-error').textContent.indexOf('wajib') !== -1);
+
+      // Validasi: minimal salah satu dari kegiatan/evaluasi/catatan.
+      isiNilai(document.querySelector('#jn-tema'), 'Footwork dan netting');
+      klik(document.querySelector('#jn-simpan'));
+      await tunda(120);
+      assert('Jurnal: tanpa kegiatan/evaluasi/catatan ditolak',
+        (document.querySelector('#jn-error') || {}).textContent.indexOf('Kegiatan Latihan') !== -1);
+
+      // Jumlah peserta terisi otomatis dari data absensi.
+      var pesertaField = document.querySelector('#jn-peserta');
+      assert('Jumlah peserta terisi otomatis dari absensi (hanya-baca)',
+        pesertaField && pesertaField.readOnly && pesertaField.value.indexOf('Hadir') !== -1,
+        pesertaField && pesertaField.value);
+
+      // Isi lengkap + foto lalu simpan.
+      isiNilai(document.querySelector('#jn-inti'), 'Drill netting 3x10 menit');
+      isiNilai(document.querySelector('#jn-evaluasi'), 'Siswa antusias, capaian sesuai target.');
+      // Foto: buat gambar kecil via canvas lalu masukkan ke input file.
+      var canvasUji = document.createElement('canvas');
+      canvasUji.width = 40; canvasUji.height = 40;
+      canvasUji.getContext('2d').fillRect(0, 0, 40, 40);
+      var blobUji = await new Promise(function (res) { canvasUji.toBlob(res, 'image/jpeg', 0.8); });
+      var fileUji = new File([blobUji], 'dokumentasi.jpg', { type: 'image/jpeg' });
+      var dtUji = new DataTransfer();
+      dtUji.items.add(fileUji);
+      var inputFoto = document.querySelector('[data-up-input="jurnal"]');
+      inputFoto.files = dtUji.files;
+      inputFoto.dispatchEvent(new Event('change', { bubbles: true }));
+      await tunda(700);
+      assert('Unggah foto cepat: pratinjau tampil dan spinner berhenti',
+        document.querySelectorAll('[data-up-list] img').length === 1 &&
+        document.querySelector('[data-up-spin]').hidden);
+      // File dengan format salah ditolak.
+      var fileSalah = new File([new Uint8Array(10)], 'catatan.txt', { type: 'text/plain' });
+      var dtSalah = new DataTransfer();
+      dtSalah.items.add(fileSalah);
+      inputFoto.files = dtSalah.files;
+      inputFoto.dispatchEvent(new Event('change', { bubbles: true }));
+      await tunda(150);
+      assert('Unggah file dengan format salah ditolak dengan pesan jelas',
+        (document.querySelector('[data-up-err]') || {}).textContent.indexOf('JPG, PNG, atau WEBP') !== -1);
+      // File di atas 10 MB ditolak sebelum diproses.
+      var fileBesar = new File([new Uint8Array(11 * 1024 * 1024)], 'besar.jpg', { type: 'image/jpeg' });
+      var dtBesar = new DataTransfer();
+      dtBesar.items.add(fileBesar);
+      inputFoto.files = dtBesar.files;
+      inputFoto.dispatchEvent(new Event('change', { bubbles: true }));
+      await tunda(150);
+      assert('Unggah file > 10 MB ditolak dengan pesan jelas',
+        (document.querySelector('[data-up-err]') || {}).textContent.indexOf('10 MB') !== -1 &&
+        document.querySelector('[data-up-spin]').hidden);
+
+      klik(document.querySelector('#jn-simpan'));
+      await tunda(250);
+      var jurnalTersimpan = EkskulStore.where('jurnal', function (j) {
+        return j.tanggal === isoAbs && j.sekolahId === sekolahCendekia.id;
+      });
+      assert('Jurnal tersimpan (1 jurnal per sekolah per tanggal) + muncul di riwayat',
+        jurnalTersimpan.length === 1 &&
+        document.querySelector('#page-content').textContent.indexOf('Footwork dan netting') !== -1,
+        'jurnal=' + jurnalTersimpan.length);
+      var j1 = jurnalTersimpan[0];
+      assert('Struktur data jurnal sesuai (tema, kegiatan, evaluasi, foto, penginput)',
+        j1.tema === 'Footwork dan netting' && j1.inti === 'Drill netting 3x10 menit' &&
+        j1.evaluasi === 'Siswa antusias, capaian sesuai target.' && j1.foto.length === 1 &&
+        j1.diinputOleh && j1.diinputOleh.nama === sesi.nama && j1.diinputOleh.peran === 'pelatih');
+      assert('Jumlah peserta jurnal mencerminkan data absensi hari itu',
+        ringkasHadirDariData(isoAbs, sekolahCendekia.id) ===
+        (document.querySelector('#page-content').textContent.match(/Hadir \d+/) || [''])[0]);
+
+      // Simpan lagi di tanggal & sekolah yang sama -> mode edit, tanpa duplikat.
+      klik(document.querySelector('[data-tab-abs="jurnal"]'));
+      await tunda(100);
+      isiNilai(document.querySelector('#jn-tema'), 'Footwork dan netting (diperbarui)');
+      isiNilai(document.querySelector('#jn-evaluasi'), 'Evaluasi diperbarui.');
+      klik(document.querySelector('#jn-simpan'));
+      await tunda(250);
+      var jurnalSetelah = EkskulStore.where('jurnal', function (j) {
+        return j.tanggal === isoAbs && j.sekolahId === sekolahCendekia.id;
+      });
+      assert('Simpan kedua pada tanggal & sekolah sama -> mode edit (tidak ada duplikat)',
+        jurnalSetelah.length === 1 &&
+        jurnalSetelah[0].tema === 'Footwork dan netting (diperbarui)',
+        'jurnal=' + jurnalSetelah.length);
+
+      // Detail + tombol Cetak / Unduh PDF.
+      klik(document.querySelector('[data-jurnal-detail]'));
+      await tunda(150);
+      var modalJurnal = document.getElementById('modal-jurnal');
+      assert('Lihat Detail: isi jurnal tampil + tombol "Cetak / Unduh PDF"',
+        !!modalJurnal && modalJurnal.textContent.indexOf('JURNAL HARIAN EKSTRAKURIKULER') !== -1 &&
+        !!document.querySelector('#jn-cetak'));
+      assert('Detail: foto dokumentasi tampil dan bisa diperbesar',
+        modalJurnal.querySelectorAll('.cetak-foto img').length === 1,
+        'foto=' + modalJurnal.querySelectorAll('.cetak-foto').length +
+        ' img=' + modalJurnal.querySelectorAll('.cetak-foto img').length +
+        ' fid=' + JSON.stringify((jurnalTersimpan[0].foto || []).map(function (f) { return f.fid; })) +
+        ' url=' + (modalJurnal.querySelector('.cetak-foto') ? modalJurnal.querySelector('.cetak-foto').innerHTML.slice(0, 80) : '-'));
+      klik(document.querySelector('[data-modal-close="modal-jurnal"]'));
+      await tunda(100);
+
+      // Hak akses pelatih: jurnal hanya untuk sekolah tautannya.
+      var sekolahNonTautan = EkskulStore.findOne('schools', function (x) {
+        return x.nama.indexOf('Harapan') !== -1;
+      });
+      EkskulStore.insert('jurnal', {
+        sekolahId: sekolahNonTautan.id, tanggal: isoAbs, tema: 'Jurnal sekolah lain',
+        diinputOleh: { id: 'orang-lain', nama: 'Orang Lain', peran: 'superadmin' },
+        dibuatPada: new Date().toISOString(), diperbaruiPada: new Date().toISOString()
+      });
+      await bukaHalaman('#/absensi');
+      klik(document.querySelector('[data-tab-abs="jurnal"]'));
+      await tunda(150);
+      assert('Pelatih tidak bisa melihat jurnal sekolah lain (di luar tautan)',
+        document.querySelector('#page-content').textContent.indexOf('Jurnal sekolah lain') === -1);
+      var jurnalLain = EkskulStore.findOne('jurnal', function (j) {
+        return j.tema === 'Jurnal sekolah lain';
+      });
+      assert('Pelatih tidak bisa mengedit jurnal sekolah lain (tidak ada tombol Edit/Hapus)',
+        !document.querySelector('[data-jurnal-edit="' + jurnalLain.id + '"]') &&
+        !document.querySelector('[data-jurnal-hapus="' + jurnalLain.id + '"]'));
+      // Kembalikan tab ke Absensi agar pengujian berikutnya berjalan normal.
+      klik(document.querySelector('[data-tab-abs="absensi"]'));
+      await tunda(120);
+
+      function ringkasHadirDariData(tgl, sekolahId) {
+        var h = EkskulStore.where('attendance', function (a) {
+          var sx = EkskulStore.find('students', a.siswa_id);
+          return a.tanggal === tgl && !!sx && sx.sekolah_id === sekolahId;
+        });
+        var hadir = h.filter(function (a) { return a.status === 'Hadir'; }).length;
+        return 'Hadir ' + hadir;
+      }
 
       // --- Kontrol penuh: tulis untuk siswa sekolah lain diizinkan ---
       var siswaHarapan = EkskulStore.findOne('students', function (s) {
@@ -848,9 +1100,56 @@
         assert('Sekolah: catatan pelatih terbaru tampil',
           document.querySelector('#page-content').textContent.indexOf('Catatan Pelatih Terbaru') !== -1);
       }
+      // ===== Jurnal Harian (hanya-lihat) untuk Sekolah & Guru =====
+      var sesiAwal = EkskulAuth.getSession();
+      forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Admin', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
+      EkskulStore.insert('jurnal', {
+        sekolahId: sesiAwal.sekolah_id, tanggal: '2026-11-01', tema: 'Jurnal contoh viewer',
+        tujuan: 'Tujuan uji', evaluasi: 'Evaluasi uji',
+        diinputOleh: { id: 'uji-admin', nama: 'Admin', peran: 'superadmin' },
+        dibuatPada: new Date().toISOString(), diperbaruiPada: new Date().toISOString()
+      });
+      EkskulStore.insert('jurnal', {
+        sekolahId: 'sekolah-lain-uji', tanggal: '2026-11-01', tema: 'Jurnal sekolah lain',
+        diinputOleh: { id: 'uji-admin', nama: 'Admin', peran: 'superadmin' },
+        dibuatPada: new Date().toISOString(), diperbaruiPada: new Date().toISOString()
+      });
+      forge(sesiAwal);
+      await bukaHalaman('#/jurnal');
+      var teksJurnal = document.querySelector('#page-content').textContent;
+      assert(peran + ': menu Jurnal Harian tampil hanya-lihat (tanpa Edit/Hapus)',
+        teksJurnal.indexOf('Jurnal Harian') !== -1 &&
+        teksJurnal.indexOf('Jurnal contoh viewer') !== -1 &&
+        !document.querySelector('[data-jurnal-edit]') && !document.querySelector('[data-jurnal-hapus]'));
+      assert(peran + ': hanya melihat jurnal sekolahnya sendiri',
+        teksJurnal.indexOf('Jurnal sekolah lain') === -1);
+      klik(document.querySelector('[data-jurnal-detail]'));
+      await tunda(150);
+      assert(peran + ': detail jurnal tampil dengan tombol Cetak / Unduh PDF',
+        !!document.getElementById('modal-jurnal') && !!document.querySelector('#jn-cetak'));
+      klik(document.querySelector('[data-modal-close="modal-jurnal"]'));
+      await tunda(100);
+      // Saklar hak akses "Jurnal Harian" -> menu hilang + akses URL ditolak.
+      forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Admin', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
+      EkskulSettings.simpanHakAkses(peran, 'jurnal', false);
+      forge(sesiAwal);
+      EkskulApp.render();
+      await tunda(150);
+      assert(peran + ': saklar Jurnal Harian dimatikan -> menu hilang',
+        !document.querySelector('[data-nav="jurnal"]'));
+      await bukaHalaman('#/jurnal');
+      await tunda(150);
+      assert(peran + ': akses URL jurnal ditolak saat saklar nonaktif',
+        window.location.hash.indexOf('jurnal') === -1 &&
+        document.querySelector('#page-content').textContent.indexOf('Jurnal contoh viewer') === -1);
+      forge({ role: 'superadmin', userId: 'uji-admin', nama: 'Admin', username: 'superadmin', sekolah_id: null, sekolah_nama: '' });
+      EkskulSettings.simpanHakAkses(peran, 'jurnal', true);
+      forge(sesiAwal);
+
     }
 
-    /* ==================== UJI SISWA ==================== */
+  
+  /* ==================== UJI SISWA ==================== */
     async function ujiSiswa() {
       var sesi = null;
       try {
@@ -895,6 +1194,9 @@
       assert('Hak akses: grade diaktifkan kembali -> lencana grade tampil lagi',
         !!document.querySelector('.nilai-besar .grade-badge'));
 
+      assert('Siswa: menu Jurnal Harian tidak tampil secara default',
+        !document.querySelector('[data-nav="jurnal"]'));
+
       // Semua bagian (tren, catatan) tampil untuk siswa.
       assert('Siswa: tren per minggu + riwayat penilaian tampil',
         teks.indexOf('Tren per Minggu') !== -1 && teks.indexOf('Riwayat Penilaian') !== -1);
@@ -917,7 +1219,7 @@
         akunPelatih ? 'hash=' + akunPelatih.password_hash.slice(0, 12) + '...' : 'tidak ada');
       assert('Data kosong: parameter & kategori master tetap ada',
         EkskulData.parameters(null, true).length === 10 && EkskulData.categories().length >= 5);
-      var halaman = ['beranda', 'pengguna', 'pengaturan', 'penilaian', 'riwayat-penilaian', 'absensi', 'pertandingan', 'pengelola-user', 'profil'];
+      var halaman = ['beranda', 'pengguna', 'pengaturan', 'penilaian', 'riwayat-penilaian', 'absensi', 'jurnal', 'pertandingan', 'pengelola-user', 'profil'];
       for (var i = 0; i < halaman.length; i++) {
         await bukaHalaman('#/' + halaman[i]);
         var slot = document.querySelector('#page-content');
