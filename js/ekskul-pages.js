@@ -4897,17 +4897,13 @@ var EkskulPages = (function () {
   // (EkskulStore) dan foto sebagai berkas di IndexedDB (FileStore).
 
   // Sekolah yang boleh diisi/dilihat jurnalnya oleh sesi berjalan.
+  // Pelatih Ekskul = kontrol penuh (setara Superadmin, sama seperti modul
+  // Absensi/Penilaian): semua sekolah dan semua entri boleh dikelola.
   function jurnalSekolahList() {
     var s = session();
     var list;
-    if (s.role === 'superadmin') {
+    if (s.role === 'superadmin' || s.role === 'pelatih') {
       list = EkskulStore.all('schools');
-    } else if (s.role === 'pelatih') {
-      // Pelatih: hanya sekolah tautannya.
-      var ids = (s.sekolah_ids && s.sekolah_ids.length) ? s.sekolah_ids : (s.sekolah_id ? [s.sekolah_id] : []);
-      list = EkskulStore.where('schools', function (x) {
-        return ids.indexOf(x.id) !== -1;
-      });
     } else {
       list = EkskulStore.where('schools', function (x) {
         return x.id === s.sekolah_id;
@@ -4922,9 +4918,8 @@ var EkskulPages = (function () {
 
   function jurnalBolehKelola(j) {
     var s = session();
-    if (s.role === 'superadmin') return true;
-    if (s.role === 'pelatih') return !!(j.diinputOleh && j.diinputOleh.id === s.userId);
-    return false;
+    // Superadmin & Pelatih Ekskul: kelola semua entri (kontrol penuh).
+    return s.role === 'superadmin' || s.role === 'pelatih';
   }
 
   function jurnalExisting(sekolahId, tanggal) {

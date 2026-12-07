@@ -649,7 +649,7 @@
       klik(document.querySelector('[data-modal-close="modal-jurnal"]'));
       await tunda(100);
 
-      // Hak akses pelatih: jurnal hanya untuk sekolah tautannya.
+      // Hak akses pelatih: jurnal = kontrol penuh (sama dengan modul lain).
       var sekolahNonTautan = EkskulStore.findOne('schools', function (x) {
         return x.nama.indexOf('Harapan') !== -1;
       });
@@ -661,14 +661,14 @@
       await bukaHalaman('#/absensi');
       klik(document.querySelector('[data-tab-abs="jurnal"]'));
       await tunda(150);
-      assert('Pelatih tidak bisa melihat jurnal sekolah lain (di luar tautan)',
-        document.querySelector('#page-content').textContent.indexOf('Jurnal sekolah lain') === -1);
+      assert('Pelatih melihat jurnal sekolah mana pun (kontrol penuh)',
+        document.querySelector('#page-content').textContent.indexOf('Jurnal sekolah lain') !== -1);
       var jurnalLain = EkskulStore.findOne('jurnal', function (j) {
         return j.tema === 'Jurnal sekolah lain';
       });
-      assert('Pelatih tidak bisa mengedit jurnal sekolah lain (tidak ada tombol Edit/Hapus)',
-        !document.querySelector('[data-jurnal-edit="' + jurnalLain.id + '"]') &&
-        !document.querySelector('[data-jurnal-hapus="' + jurnalLain.id + '"]'));
+      assert('Pelatih dapat mengelola jurnal siapa pun (tombol Edit/Hapus tersedia)',
+        !!document.querySelector('[data-jurnal-edit="' + jurnalLain.id + '"]') &&
+        !!document.querySelector('[data-jurnal-hapus="' + jurnalLain.id + '"]'));
       // Kembalikan tab ke Absensi agar pengujian berikutnya berjalan normal.
       klik(document.querySelector('[data-tab-abs="absensi"]'));
       await tunda(120);
