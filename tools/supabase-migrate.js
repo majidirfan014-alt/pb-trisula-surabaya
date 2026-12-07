@@ -3,10 +3,13 @@
  * Migrasi data Firestore (Firebase) -> Supabase tabel "dokumen".
  *
  * Pemakaian:
- *   node tools/supabase-migrate.js <supabaseUrl> <anonKey>
+ *   node tools/supabase-migrate.js <supabaseUrl> <anonKey> [koleksi ...]
  *
  * Contoh:
  *   node tools/supabase-migrate.js https://xxxx.supabase.co eyJhbGci...
+ *   node tools/supabase-migrate.js https://xxxx.supabase.co eyJhbGci... log_parameters test_types
+ *
+ * Bila nama koleksi diberikan, hanya koleksi tersebut yang dimigrasi.
  *
  * - Sumber: Firestore proyek pb-trisula-surabaya (masih bisa dibaca publik
  *   selama rules lama terbuka).
@@ -25,7 +28,9 @@ const FIREBASE = {
 
 const KOLEKSI = [
   'users', 'athletes', 'matches', 'logbook_entries',
-  'jadwal_sesi', 'lokasi_latihan', 'landing', 'foto_landing'
+  'jadwal_sesi', 'lokasi_latihan', 'landing', 'foto_landing',
+  'log_parameters', 'test_types', 'attendance',
+  'physical_tests', 'monitoring'
 ];
 
 function fail(pesan) {
@@ -105,8 +110,15 @@ async function tulisSupabase(base, anonKey, koleksi, rows) {
 async function utama() {
   const url = String(process.argv[2] || '').replace(/\/+$/, '');
   const anonKey = String(process.argv[3] || '');
+  const pilih = process.argv.slice(4).filter(Boolean);
   if (!url || !anonKey) {
-    fail('pemakaian: node tools/supabase-migrate.js <supabaseUrl> <anonKey>');
+    fail('pemakaian: node tools/supabase-migrate.js <supabaseUrl> <anonKey> [koleksi ...]');
+  }
+  let daftar = KOLEKSI;
+  if (pilih.length) {
+    const tidakDikenal = pilih.filter(function (k) { return KOLEKSI.indexOf(k) === -1; });
+    if (tidakDikenal.length) fail('koleksi tidak dikenal: ' + tidakDikenal.join(', '));
+    daftar = pilih;
   }
 
   // Uji koneksi tujuan.
@@ -120,7 +132,7 @@ async function utama() {
   }
 
   let total = 0;
-  for (const k of KOLEKSI) {
+  for (const k of daftar) {
     const rows = await bacaFirestore(k);
     const n = await tulisSupabase(url, anonKey, k, rows);
     console.log((n ? 'OK  ' : '-   ') + k + ': ' + n + ' dokumen');
