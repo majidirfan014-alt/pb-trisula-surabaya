@@ -1043,15 +1043,16 @@ var EkskulPages = (function () {
             payload.diinput_oleh = s.userId || '';
             payload.diinput_peran = 'pelatih';
             payload.pelatih_id = s.userId || '';
-          } else {
-            payload.diinput_oleh = s.userId || '';
           }
           if (existing) {
+            // Patch sesuai perilaku lama: atribusi "diinput oleh" tidak
+            // ditimpa saat memperbaiki entri yang sudah ada.
             EkskulStore.update('assessments', existing.id, payload);
             diperbarui++;
           } else {
             payload.siswa_id = sid;
             payload.tanggal = st.tanggal;
+            if (paramsKini.mode !== 'pelatih') payload.diinput_oleh = s.userId || '';
             EkskulStore.insert('assessments', payload);
             tersimpan++;
           }
@@ -5116,7 +5117,7 @@ var EkskulPages = (function () {
       '<textarea class="input" rows="2" id="jn-catatan">' + Utils.esc(st.catatan) + '</textarea></div>' +
       '<div class="field-error" id="jn-error"></div>' +
       '<button type="button" class="btn btn-block" id="jn-simpan">' + UI.icon('save', 18) +
-      (existing ? 'Perbarui Jurnal' : 'Simpan Jurnal') + '</button>' +
+      'Simpan Jurnal</button>' +
       '<button type="button" class="btn btn-ghost btn-block mt-1" id="jn-batal">Batal</button>' +
       '</div>';
 
