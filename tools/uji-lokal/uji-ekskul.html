@@ -529,6 +529,7 @@
       // Absensi tersimpan agar "Jumlah Peserta" jurnal terisi otomatis.
       EkskulStore.insert('attendance', {
         siswa_id: siswaCendekia[0].id, tanggal: isoAbs, status: 'Hadir',
+        jam_mulai: '16:00', jam_selesai: '18:00',
         diinput_oleh: sesi.userId, diinput_nama: sesi.nama, diinput_peran: 'pelatih'
       });
       EkskulStore.insert('attendance', {
@@ -541,6 +542,10 @@
       assert('Tab Jurnal Harian: tanggal & sekolah terbawa dari tab Absensi',
         document.querySelector('#jn-tanggal').value === isoAbs &&
         document.querySelector('#jn-sekolah').value === sekolahCendekia.id);
+      assert('Jam latihan terisi otomatis dari data absensi',
+        document.querySelector('#jn-jam-mulai').value === '16:00' &&
+        document.querySelector('#jn-jam-selesai').value === '18:00',
+        document.querySelector('#jn-jam-mulai').value + '-' + document.querySelector('#jn-jam-selesai').value);
 
       // Validasi: tema wajib.
       klik(document.querySelector('#jn-simpan'));

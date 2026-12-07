@@ -5013,6 +5013,23 @@ var EkskulPages = (function () {
   }
 
   /* ---------- Form jurnal + riwayat (di dalam tab Input Absensi) -------- */
+  // Jam mulai/selesai dari data absensi (form absensi atau record tersimpan)
+  // pada tanggal & sekolah yang sama — dipakai untuk mengisi otomatis.
+  function jamAbsensi(tanggal, sekolahId) {
+    var mulai = '';
+    var selesai = '';
+    if (!tanggal || !sekolahId) return { mulai: mulai, selesai: selesai };
+    EkskulStore.where('attendance', function (a) {
+      if (a.tanggal !== tanggal) return false;
+      var sx = EkskulStore.find('students', a.siswa_id);
+      return !!sx && sx.sekolah_id === sekolahId;
+    }).forEach(function (a) {
+      if (!mulai && a.jam_mulai) mulai = a.jam_mulai;
+      if (!selesai && a.jam_selesai) selesai = a.jam_selesai;
+    });
+    return { mulai: mulai, selesai: selesai };
+  }
+
   function pageJurnalPanel(root, stAbs) {
     if (!state.absensiTab) state.absensiTab = 'jurnal';
     var st = state.jurnal;
@@ -5025,6 +5042,13 @@ var EkskulPages = (function () {
     }
 
     var existing = jurnalExisting(stAbs.sekolah_id, stAbs.tanggal);
+
+    // Jam latihan otomatis terisi dari absensi bila belum diisi di jurnal.
+    if (!st.jam_mulai || !st.jam_selesai) {
+      var jamAbs = jamAbsensi(stAbs.tanggal, stAbs.sekolah_id);
+      if (!st.jam_mulai && (stAbs.jam_mulai || jamAbs.mulai)) st.jam_mulai = stAbs.jam_mulai || jamAbs.mulai;
+      if (!st.jam_selesai && (stAbs.jam_selesai || jamAbs.selesai)) st.jam_selesai = stAbs.jam_selesai || jamAbs.selesai;
+    }
 
     // Aturan: satu jurnal per sekolah per tanggal. Bila sudah ada, form
     // masuk mode edit dan terisi otomatis dengan lencana "Sudah ada, akan
