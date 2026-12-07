@@ -422,8 +422,10 @@
       await tunda(100);
       assert('Kehadiran: rekap bulanan punya kolom Lokasi',
         document.querySelector('#kh-body').textContent.indexOf('Lokasi') !== -1);
-      assert('Kehadiran: lokasi lama tampil dengan nama kanonik',
-        document.querySelector('#kh-body').textContent.indexOf('Sport Center Puncak Permai') !== -1);
+        assert('Kehadiran: lokasi lama tampil dengan nama kanonik',
+          document.querySelector('#kh-body').textContent.indexOf('Sport Center Puncak Permai') !== -1,
+          'bulan=' + (document.querySelector('#kh-bulan') || {}).value +
+          ' | isi=' + document.querySelector('#kh-body').textContent.replace(/\s+/g, ' ').slice(0, 220));
 
       // --- Kelola Lokasi: tolak nama duplikat ("Lokasi sudah ada") ---
       var hostLok = document.createElement('div');

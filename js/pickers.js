@@ -378,7 +378,14 @@ var Picker = (function () {
     var out = { ids: [], nama: [], lainnya: '', teks: '' };
     if (!rec) return out;
     if (Array.isArray(rec.lokasi_ids)) out.ids = rec.lokasi_ids.slice();
-    if (Array.isArray(rec.lokasi_nama)) out.nama = rec.lokasi_nama.slice();
+    if (Array.isArray(rec.lokasi_nama)) {
+      // Nama lama (varian ejaan) selalu ditampilkan dengan nama master
+      // yang kanonik agar tampilan konsisten.
+      out.nama = rec.lokasi_nama.slice().map(function (n) {
+        var master = masterCariNama(n);
+        return master ? master.nama : n;
+      });
+    }
     out.lainnya = rec.lokasi_lainnya ? String(rec.lokasi_lainnya) : '';
     if (!out.nama.length && !out.lainnya && rec.lokasi) {
       out.teks = String(rec.lokasi);

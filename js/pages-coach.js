@@ -1262,15 +1262,27 @@ var PagesCoach = (function () {
     function fillMonths(selectEl) {
       var current = selectEl.value;
       var map = {};
+      var adaData = {};
       Store.all('attendance').forEach(function (r) {
-        map[Utils.monthKey(r.tanggal)] = true;
+        var k = Utils.monthKey(r.tanggal);
+        map[k] = true;
+        adaData[k] = true;
       });
       map[Utils.monthKey(Utils.todayISO())] = true;
       var keys = Object.keys(map).sort().reverse();
       selectEl.innerHTML = keys.map(function (m) {
         return '<option value="' + m + '">' + Utils.esc(Utils.fmtDate(m + '-01', true)) + '</option>';
       }).join('');
-      if (current && map[current]) selectEl.value = current;
+      if (current && map[current]) {
+        selectEl.value = current;
+      } else {
+        // Bulan default: bulan terakhir yang benar-benar punya data kehadiran
+        // (bulan berjalan yang kosong tidak menampilkan rekap kosong).
+        var dgnData = keys.filter(function (k) {
+          return adaData[k];
+        });
+        selectEl.value = dgnData.length ? dgnData[0] : (keys[0] || '');
+      }
     }
 
     function refreshAtlet() {
