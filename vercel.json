@@ -1,3 +1,0 @@
-{
-  "buildCommand": "node tools/generate-env.js"
-}
