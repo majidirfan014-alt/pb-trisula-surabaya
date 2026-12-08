@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>UJI EXCEL - Daftar Atlet PB Trisula</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 20px; color: #0f172a; background: #f8fafc; }
+  h1 { font-size: 1.15rem; }
+  button { min-height: 42px; padding: 8px 18px; border: 0; border-radius: 10px; background: #0b3d91; color: #fff; font-weight: 700; cursor: pointer; margin-right: 8px; }
+  pre { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; white-space: pre-wrap; font-size: 12.5px; }
+</style>
+</head>
+<body>
+  <h1>Uji Excel - Daftar Atlet PB Trisula</h1>
+  <p>Membuat berkas uji (valid, nama kosong, tanggal salah, duplikat, baris kosong),
+     lalu memvalidasinya lewat modul <code>ExcelAtlet</code>.</p>
+  <button type="button" id="jalan">Jalankan Uji</button>
+  <button type="button" id="unduh">Unduh Berkas Uji .xlsx</button>
+  <pre id="hasil">Menjalankan uji...</pre>
+  <pre id="galat"></pre>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/store.js"></script>
+  <script src="/js/ui.js"></script>
+  <script src="/js/ekspor.js"></script>
+  <script src="/js/excel-atlet.js"></script>
+  <script>
+  (function () {
+    var hasil = [];
+    var galat = [];
+    window.onerror = function (m, s, b) { galat.push('onerror: ' + m + ' @' + b); };
+    var errAsli = console.error.bind(console);
+    console.error = function () {
+      galat.push('console.error: ' + Array.prototype.slice.call(arguments).map(String).join(' '));
+      errAsli.apply(null, arguments);
+    };
+
+    function assert(nama, kondisi, detail) {
+      hasil.push({ nama: nama, ok: !!kondisi, detail: detail || '' });
+    }
+
+    var wbUji = null;
+
+    // Susun berkas uji memakai format yang sama persis dengan template.
+    function susunBerkasUji(XLSX) {
+      var judul = 'DAFTAR ATLET PB TRISULA SURABAYA';
+      var kolom = ['No', 'Tanggal Bergabung', 'Nama Atlet', 'L/P', 'Tempat Lahir',
+        'Tanggal Lahir', 'Usia', 'Agama', 'Asal Sekolah', 'Alamat', 'Nama Orang Tua'];
+      var baris = [
+        // 1. Valid (format DD/MM/YYYY)
+        ['', '01/02/2020', 'Budi Santoso', 'L', 'Surabaya', '10/05/2010', '', 'Islam', 'SMP 1', 'Jl. Merdeka 1', 'Bpk. Santoso'],
+        // 2. Nama kosong -> Error
+        ['', '01/02/2020', '', 'P', 'Surabaya', '10/05/2010', '', 'Islam', 'SMP 1', 'Jl. Merdeka 2', 'Ibu A'],
+        // 3. Tanggal salah -> Error
+        ['', '31/02/2020', 'Citra Ayu', 'P', 'Surabaya', '32/13/2010', '', 'Islam', 'SMP 2', 'Jl. Merdeka 3', 'Ibu B'],
+        // 4. Duplikat dengan baris 1 (nama + tanggal lahir sama) -> Duplikat
+        ['', '05/03/2021', '  budi SANTOSO ', 'L', 'Gresik', '2010-05-10', '', 'Islam', 'SMP 3', 'Jl. Merdeka 4', 'Bpk. C'],
+        // 5. Baris kosong -> dilewati, tidak dihitung
+        ['', '', '', '', '', '', '', '', '', '', ''],
+        // 6. Valid + tanggal serial Excel (44197 = 10/01/2021)
+        ['', 44197, 'Dewi Lestari', 'Perempuan', 'Sidoarjo', 40240, '', 'Kristen', 'SMP 4', 'Jl. Merdeka 5', 'Ibu D'],
+        // 7. L/P salah -> Error
+        ['', '01/01/2019', 'Eko Prasetyo', 'X', 'Surabaya', '01/01/2009', '', 'Islam', 'SMP 5', 'Jl. Merdeka 6', 'Bpk. E'],
+        // 8. Peringatan (banyak kolom kosong) -> Peringatan, tetap boleh disimpan
+        ['', '', 'Fajar Nugroho', 'L', '', '20/08/2012', '', '', '', '', ''],
+        // 9. Tanggal di masa depan -> Error
+        ['', '01/01/2099', 'Gita Permata', 'P', 'Surabaya', '01/01/2099', '', 'Islam', 'SMP 6', 'Jl. Merdeka 7', 'Ibu F'],
+        // 10. Valid, tanggal YYYY-MM-DD
+        ['', '2021-11-30', 'Hendra Wijaya', 'L', 'Lamongan', '2011-07-07', '', 'Hindu', 'SMP 7', 'Jl. Merdeka 8', 'Bpk. G']
+      ];
+      var aoa = [[judul], [], kolom].concat(baris);
+      var ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = ExcelAtlet.KOLOM.map(function (k) { return { wch: k.wch }; });
+      ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 10 } }];
+      var wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Daftar Atlet');
+      return wb;
+    }
+
+    function statusNama(b) {
+      return (b.data && b.data.nama ? b.data.nama : '(kosong)') + ' => ' + b.status;
+    }
+
+    function utama() {
+      hasil = [];
+      galat = [];
+      // Data yang sudah ada di "database" untuk uji duplikat dengan data lama.
+      localStorage.setItem('pbts_athletes', JSON.stringify([
+        {
+          id: 'ath_lama', id_atlet: 'TRS001', nama: 'Rina Marlina', tgl_lahir: '2010-01-01',
+          tgl_bergabung: '2020-01-01', jk: 'Perempuan', status: 'aktif'
+        }
+      ]));
+
+      return Ekspor.muatXlsx().then(function (XLSX) {
+        wbUji = susunBerkasUji(XLSX);
+        var out = XLSX.write(wbUji, { bookType: 'xlsx', type: 'array' });
+        var file = new File([out], 'uji-daftar-atlet.xlsx', {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+
+        assert('Berkas uji berhasil dibuat', !!file && file.size > 0, 'ukuran=' + file.size);
+
+        return ExcelAtlet.baca(file, Store.all('athletes')).then(function (r) {
+          var b = r.baris;
+
+          assert('Baris kosong tidak dihitung (9 baris terbaca)', b.length === 9, 'jumlah=' + b.length);
+          assert('Header "Nama Atlet" terdeteksi otomatis', !!r.header && r.header.peta.nama !== undefined,
+            'baris header=' + (r.header ? r.header.baris : '-'));
+          assert('Nama sheet = "Daftar Atlet"', r.namaSheet === 'Daftar Atlet', r.namaSheet);
+
+          function cari(nama) {
+            return b.filter(function (x) { return x.data && String(x.data.nama).trim().toLowerCase() === nama; })[0];
+          }
+
+          var budi = cari('budi santoso');
+          assert('Baris valid berstatus valid', !!budi && budi.status === 'valid', budi ? statusNama(budi) : 'tidak ada');
+
+          var tanpaNama = b.filter(function (x) { return x.status === 'error' && !x.data.nama; })[0];
+          assert('Nama kosong -> Error', !!tanpaNama && tanpaNama.status === 'error' &&
+            tanpaNama.pesan.join(' ').toLowerCase().indexOf('nama') !== -1,
+            tanpaNama ? tanpaNama.pesan.join('; ') : 'tidak ada');
+
+          var citra = cari('citra ayu');
+          assert('Tanggal tidak valid -> Error', !!citra && citra.status === 'error' &&
+            citra.pesan.join(' ').toLowerCase().indexOf('tanggal') !== -1,
+            citra ? citra.pesan.join('; ') : 'tidak ada');
+
+          var kembar = b.filter(function (x) { return x.status === 'duplikat'; })[0];
+          assert('Duplikat antar baris dalam file terdeteksi', !!kembar, kembar ? statusNama(kembar) : 'tidak ada');
+          assert('Duplikat dibedakan dari data aslinya',
+            !!budi && budi.status === 'valid' && !!kembar && kembar !== budi, '');
+
+          var dewi = cari('dewi lestari');
+          assert('Tanggal serial Excel & "Perempuan" dinormalkan',
+            !!dewi && dewi.status !== 'error' && dewi.data.jk === 'Perempuan' && !!dewi.data.tgl_lahir,
+            dewi ? ('jk=' + dewi.data.jk + ' tgl=' + dewi.data.tgl_lahir + ' status=' + dewi.status) : 'tidak ada');
+          assert('Usia dihitung ulang dari tanggal lahir, bukan dari Excel',
+            !!dewi && dewi.data.usia !== '' && dewi.data.usia !== '0',
+            dewi ? 'usia=' + dewi.data.usia : '');
+
+          var eko = cari('eko prasetyo');
+          assert('L/P selain L/P (dan aliasnya) -> Error', !!eko && eko.status === 'error',
+            eko ? eko.pesan.join('; ') : 'tidak ada');
+
+          var fajar = cari('fajar nugroho');
+          assert('Kolom kosong -> Peringatan, tetap boleh disimpan',
+            !!fajar && fajar.status === 'peringatan', fajar ? statusNama(fajar) : 'tidak ada');
+
+          var gita = cari('gita permata');
+          assert('Tanggal di masa depan -> Error', !!gita && gita.status === 'error' &&
+            gita.pesan.join(' ').toLowerCase().indexOf('masa depan') !== -1,
+            gita ? gita.pesan.join('; ') : 'tidak ada');
+
+          var hendra = cari('hendra wijaya');
+          assert('Format YYYY-MM-DD diterima', !!hendra && hendra.data.tgl_lahir === '2011-07-07' &&
+            hendra.data.tgl_bergabung === '2021-11-30', hendra ? JSON.stringify(hendra.data).slice(0, 120) : '');
+
+          // ---- Duplikat dengan data yang sudah ada di database ----
+          var file2 = new File([XLSX.write((function () {
+            var ws2 = XLSX.utils.aoa_to_sheet([
+              ['DAFTAR ATLET PB TRISULA SURABAYA'], [],
+              ['No', 'Tanggal Bergabung', 'Nama Atlet', 'L/P', 'Tempat Lahir', 'Tanggal Lahir', 'Usia', 'Agama', 'Asal Sekolah', 'Alamat', 'Nama Orang Tua'],
+              ['', '01/01/2021', 'RINA MARLINA', 'P', 'Surabaya', '01/01/2010', '', 'Islam', 'SMP', 'Alamat', 'Ortu']
+            ]);
+            var wb2 = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb2, ws2, 'Daftar Atlet');
+            return wb2;
+          })(), { bookType: 'xlsx', type: 'array' })], 'dup.xlsx', {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          });
+          return ExcelAtlet.baca(file2, Store.all('athletes')).then(function (r2) {
+            assert('Duplikat dengan data database terdeteksi',
+              r2.baris.length === 1 && r2.baris[0].status === 'duplikat',
+              r2.baris[0] ? statusNama(r2.baris[0]) : '-');
+
+            // ---- Penyimpanan: hanya baris valid/peringatan ----
+            return ExcelAtlet.simpan(b, { duplikat: 'lewati' }, function () {}).then(function (h) {
+              var tersimpan = Store.all('athletes');
+              assert('Hanya baris valid+peringatan yang disimpan (tanpa duplikat/error)',
+                h.berhasil === 4, 'berhasil=' + h.berhasil + ' dilewati=' + h.dilewati + ' gagal=' + h.gagal);
+              assert('Duplikat tidak menggandakan data', h.dilewati === 1, 'dilewati=' + h.dilewati);
+              assert('Baris error ikut dihitung gagal', h.gagal === 4, 'gagal=' + h.gagal);
+              var semuaId = tersimpan.map(function (a) { return a.id_atlet; });
+              var unikId = {};
+              semuaId.forEach(function (x) { unikId[x] = true; });
+              assert('ID atlet TRS### dibuat otomatis berurutan & tidak ganda',
+                Object.keys(unikId).length === semuaId.length &&
+                tersimpan.filter(function (a) { return /^TRS\d{3}$/.test(a.id_atlet); }).length >= 4,
+                semuaId.join(','));
+              assert('Penomoran melanjutkan ID tertinggi (bukan mengulang TRS001)',
+                Math.max.apply(null, semuaId.map(function (x) { return Number(String(x).replace('TRS', '')) || 0; })) >= 5,
+                semuaId.join(','));
+              assert('Nama atlet tersimpan sesuai data valid',
+                !!tersimpan.filter(function (a) { return a.nama === 'Budi Santoso'; })[0] &&
+                !!tersimpan.filter(function (a) { return a.nama === 'Dewi Lestari'; })[0] &&
+                !!tersimpan.filter(function (a) { return a.nama === 'Fajar Nugroho'; })[0], '');
+
+              // ---- Impor kedua: idempoten, duplikat dilewati ----
+              return ExcelAtlet.baca(file, Store.all('athletes')).then(function (r3) {
+                return ExcelAtlet.simpan(r3.baris, { duplikat: 'lewati' }, function () {}).then(function (h2) {
+                  assert('Impor kedua tidak menggandakan data (idempoten)',
+                    h2.berhasil === 0, 'berhasil=' + h2.berhasil + ' dilewati=' + h2.dilewati);
+                  assert('Jumlah atlet tetap setelah impor ulang',
+                    Store.all('athletes').length === tersimpan.length,
+                    Store.all('athletes').length + ' vs ' + tersimpan.length);
+                  tutup();
+                });
+              });
+            });
+          });
+        });
+      }).catch(function (e) {
+        galat.push('FATAL: ' + (e && e.stack ? e.stack : e));
+        tutup();
+      });
+    }
+
+    function tutup() {
+      var teks = hasil.map(function (h) {
+        return (h.ok ? 'OK   ' : 'GAGAL') + ' | ' + h.nama + (h.detail ? ' | ' + h.detail : '');
+      }).join('\n');
+      var jmlOk = hasil.filter(function (h) { return h.ok; }).length;
+      teks += '\n\nRINGKASAN: ' + jmlOk + '/' + hasil.length + ' lulus';
+      teks += '\nGALAT CONSOLE: ' + (galat.length ? galat.length + ' galat' : 'tidak ada');
+      document.getElementById('hasil').textContent = teks;
+      document.getElementById('galat').textContent = galat.length ? galat.join('\n') : '(tidak ada galat)';
+      document.title = 'UJI-SELESAI ' + jmlOk + '/' + hasil.length + (galat.length ? ' GALAT:' + galat.length : ' TANPA-GALAT');
+    }
+
+    document.getElementById('jalan').addEventListener('click', utama);
+    document.getElementById('unduh').addEventListener('click', function () {
+      Ekspor.muatXlsx().then(function (XLSX) {
+        var wb = susunBerkasUji(XLSX);
+        var out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        Ekspor.simpanBlob(new Blob([out], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        }), 'Contoh-Uji_Daftar-Atlet_PB-Trisula.xlsx');
+      });
+    });
+
+    window.addEventListener('DOMContentLoaded', utama);
+  })();
+  </script>
+</body>
+</html>

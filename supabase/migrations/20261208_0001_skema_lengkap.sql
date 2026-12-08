@@ -122,34 +122,39 @@ create index if not exists profil_peran_idx on public.profil(peran);
 create index if not exists profil_idatlet_idx on public.profil(idAtlet);
 
 create table if not exists public.atlet (
-  id             text primary key,               -- TRS001
-  profilId       text references public.profil(id) on delete set null,
-  nama           text not null,
-  nisn           text,
-  tglLahir       date,
-  tempatLahir    text,
-  orangTua       text,
-  jk             text,
-  tinggi         numeric,
-  berat          numeric,
-  bmi            numeric,
-  kategoriBmi    text,
-  sekolah        text,
-  asalPb         text,
-  alamat         text,
-  agama          text,
-  noHp           text,
-  foto           text,
-  dokumen        jsonb not null default '{}'::jsonb,  -- {kartu_keluarga:{fid,...}, ...}
-  jenisLatihan   text,
-  tglBergabung   date,
-  status         text not null default 'aktif',
-  diinputOleh    jsonb,
-  dibuatPada     timestamptz not null default now(),
-  diperbaruiPada timestamptz not null default now()
+  id               text primary key,               -- TRS001
+  profilId         text references public.profil(id) on delete set null,
+  nama             text not null,
+  nisn             text,
+  tanggal_lahir    date,
+  tempat_lahir     text,
+  nama_orang_tua   text,
+  jenis_kelamin    text check (jenis_kelamin is null or jenis_kelamin in ('L','P')),
+  tinggi           numeric,
+  berat            numeric,
+  bmi              numeric,
+  kategoriBmi      text,
+  asal_sekolah     text,
+  asalPb           text,
+  alamat           text,
+  agama            text,
+  noHp             text,
+  foto             text,
+  dokumen          jsonb not null default '{}'::jsonb,  -- {kartu_keluarga:{fid,...}, ...}
+  jenisLatihan     text,
+  tanggal_bergabung date,
+  status           text not null default 'aktif',
+  diinputOleh      jsonb,
+  dibuatPada       timestamptz not null default now(),
+  diperbaruiPada   timestamptz not null default now()
 );
 create index if not exists atlet_nama_idx on public.atlet(nama);
 create index if not exists atlet_status_idx on public.atlet(status);
+-- Pencegah duplikat Nama Atlet + Tanggal Lahir (aman untuk data lama yang
+-- tanggal lahirnya kosong). Lihat juga 20261208_0003_daftar_atlet_excel.sql.
+create unique index if not exists atlet_unik_nama_tgl_lahir
+  on public.atlet (lower(btrim(nama)), tanggal_lahir)
+  where tanggal_lahir is not null and btrim(coalesce(nama, '')) <> '';
 
 create table if not exists public.kehadiran (
   id             text primary key,

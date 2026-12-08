@@ -523,74 +523,236 @@ var PagesCoach = (function () {
     });
   }
 
-  // Ekspor Daftar Atlet ke Excel dengan kolom sama seperti tabel.
-  function eksporDaftarAtlet() {
-    function fmtTgl(iso) {
-      if (!iso) return '';
-      var t = String(iso).slice(0, 10).split('-');
-      return t[2] + '/' + t[1] + '/' + t[0];
+  // Ekspor Daftar Atlet ke Excel memakai format yang sama persis dengan
+  // template (11 kolom) sehingga hasil ekspor bisa langsung di-import ulang.
+  // `rows` = daftar atlet yang sedang tampil (mengikuti filter aktif).
+  function eksporDaftarAtlet(rows) {
+    if (typeof ExcelAtlet === 'undefined' || !ExcelAtlet) {
+      return Promise.reject(new Error('Modul Excel tidak tersedia.'));
     }
-    return Ekspor.muatXlsx().then(function (XLSX) {
-      var kolom = ['No', 'Tanggal Bergabung', 'Nama Atlet', 'L/P', 'Tempat Lahir',
-        'Tanggal Lahir', 'Usia', 'Agama', 'Asal Sekolah', 'Alamat', 'Nama Orang Tua', 'Jadwal Latihan', 'Status'];
-      var rows = Store.all('athletes').map(function (a, i) {
-        var jadwalTeks = '';
-        if (typeof Jadwal !== 'undefined' && Jadwal) {
-          jadwalTeks = Jadwal.sesiAtlet(a).map(function (s) {
-            return Jadwal.labelPanjang(s);
-          }).join('; ');
-        }
-        return [
-          i + 1,
-          fmtTgl(a.tgl_bergabung),
-          a.nama + ' (' + a.id_atlet + ')',
-          a.jk === 'Laki-laki' ? 'L' : (a.jk === 'Perempuan' ? 'P' : (a.jk || '')),
-          a.tempat_lahir || '',
-          fmtTgl(a.tgl_lahir),
-          a.tgl_lahir ? Utils.age(a.tgl_lahir) : '',
-          a.agama || '',
-          a.sekolah || '',
-          a.alamat || '',
-          a.orang_tua || '',
-          jadwalTeks,
-          UI.labelStatusAtlet(a.status || 'aktif')
-        ];
+    return ExcelAtlet.ekspor(rows || Store.all('athletes'));
+  }
+
+  /* ---------- Import Excel Daftar Atlet (khusus Superadmin) ---------- */
+  // Modal: pilih/seret berkas -> pratinjau per baris -> simpan batch.
+  function bukaImportExcel(selesai) {
+    var state = { baris: [], namaFile: '', diproses: false };
+
+    document.getElementById('modal-host').innerHTML =
+      UI.modalShell('m-import-atlet', 'Import Excel Daftar Atlet',
+        UI.backButton({ closeModal: 'm-import-atlet' }) +
+        '<p class="muted small">Unggah berkas <b>.xlsx</b> atau <b>.xls</b> (maksimal 5 MB) memakai format template. ' +
+        'Kolom <b>Usia</b> tidak dibaca dari berkas karena dihitung otomatis dari Tanggal Lahir.</p>' +
+
+        '<div class="drop-zone" id="impor-drop" tabindex="0" role="button" aria-label="Pilih atau seret berkas Excel">' +
+        '<div class="drop-zone-ikon">' + UI.icon('save', 28) + '</div>' +
+        '<div><b>Seret berkas Excel ke sini</b><br>' +
+        '<span class="muted small">atau klik untuk memilih berkas</span></div>' +
+        '<input type="file" id="impor-file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden>' +
+        '</div>' +
+        '<div class="small muted mt-1" id="impor-nama-file"></div>' +
+        '<div class="field-error" id="impor-galat"></div>' +
+
+        '<div id="impor-ringkasan"></div>' +
+        '<div id="impor-pratinjau"></div>' +
+        '<div id="impor-kemajuan"></div>',
+
+        '<div class="flex gap-1 flex-wrap items-center">' +
+        '<label class="flex items-center gap-1 small" style="margin-right:auto">Duplikat: ' +
+        '<select class="input" id="impor-duplikat" style="max-width:190px">' +
+        '<option value="lewati">Lewati</option>' +
+        '<option value="perbarui">Perbarui data yang ada</option>' +
+        '</select></label>' +
+        '<button type="button" class="btn btn-ghost" data-back-close="m-import-atlet">Batal</button>' +
+        '<button type="button" class="btn btn-secondary" id="impor-laporan" disabled>Unduh laporan error</button>' +
+        '<button type="button" class="btn" id="impor-simpan" disabled>Simpan</button>' +
+        '</div>');
+
+    UI.openModal('m-import-atlet');
+
+    var drop = document.getElementById('impor-drop');
+    var input = document.getElementById('impor-file');
+    var elGalat = document.getElementById('impor-galat');
+    var elNama = document.getElementById('impor-nama-file');
+    var elRingkas = document.getElementById('impor-ringkasan');
+    var elTabel = document.getElementById('impor-pratinjau');
+    var elKemajuan = document.getElementById('impor-kemajuan');
+    var btnSimpan = document.getElementById('impor-simpan');
+    var btnLaporan = document.getElementById('impor-laporan');
+    var elDuplikat = document.getElementById('impor-duplikat');
+
+    function tampilkanGalat(pesan) {
+      elGalat.textContent = pesan || '';
+    }
+
+    function renderRingkasan() {
+      var h = { total: 0, valid: 0, peringatan: 0, error: 0, duplikat: 0 };
+      state.baris.forEach(function (b) {
+        h.total++;
+        if (b.status === 'valid') h.valid++;
+        else if (b.status === 'peringatan') h.peringatan++;
+        else if (b.status === 'error') h.error++;
+        else if (b.status === 'duplikat') h.duplikat++;
       });
-      var ws = XLSX.utils.aoa_to_sheet([['DAFTAR ATLET PB TRISULA SURABAYA'], [], kolom].concat(rows));
-      ws['!cols'] = [{ wch: 5 }, { wch: 17 }, { wch: 30 }, { wch: 5 }, { wch: 16 },
-        { wch: 13 }, { wch: 6 }, { wch: 12 }, { wch: 22 }, { wch: 30 }, { wch: 24 }, { wch: 42 }, { wch: 12 }];
-      try {
-        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: kolom.length - 1 } }];
-        var gayaHeader = {
-          fill: { fgColor: { rgb: 'FF0B3D91' } },
-          font: { color: { rgb: 'FFFFFFFF' }, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' }
-        };
-        var gayaJudul = { font: { bold: true, sz: 14 }, alignment: { horizontal: 'center' } };
-        if (ws['A1']) ws['A1'].s = gayaJudul;
-        for (var c = 0; c < kolom.length; c++) {
-          var alamat = XLSX.utils.encode_cell({ r: 2, c: c });
-          if (ws[alamat]) ws[alamat].s = gayaHeader;
-        }
-      } catch (e) {}
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Daftar Atlet');
-      var wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-      Ekspor.simpanBlob(
-        new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        'Daftar-Atlet_PB-Trisula_' + Utils.todayISO() + '.xlsx'
-      );
-      return true;
+      if (!h.total) { elRingkas.innerHTML = ''; return h; }
+      elRingkas.innerHTML =
+        '<div class="impor-ringkas">' +
+        '<span class="impor-kartu"><b>' + h.total + '</b><small>Total baris</small></span>' +
+        '<span class="impor-kartu ok"><b>' + h.valid + '</b><small>Valid</small></span>' +
+        '<span class="impor-kartu warn"><b>' + h.peringatan + '</b><small>Peringatan</small></span>' +
+        '<span class="impor-kartu danger"><b>' + h.error + '</b><small>Error</small></span>' +
+        '<span class="impor-kartu info"><b>' + h.duplikat + '</b><small>Duplikat</small></span>' +
+        '</div>';
+      return h;
+    }
+
+    function renderPratinjau() {
+      if (!state.baris.length) { elTabel.innerHTML = ''; return; }
+      var warna = { valid: 'ok', peringatan: 'warn', error: 'danger', duplikat: 'info' };
+      var label = { valid: 'Valid', peringatan: 'Peringatan', error: 'Error', duplikat: 'Duplikat' };
+      elTabel.innerHTML =
+        '<div class="table-wrap" style="max-height:320px;overflow:auto;margin-top:10px">' +
+        '<table class="table"><thead><tr>' +
+        '<th>Baris</th><th>Nama Atlet</th><th>L/P</th><th>Tgl Bergabung</th><th>Tgl Lahir</th>' +
+        '<th>Agama</th><th>Asal Sekolah</th><th class="align-center">Status</th><th>Keterangan</th>' +
+        '</tr></thead><tbody>' +
+        state.baris.map(function (b) {
+          var d = b.data || {};
+          return '<tr>' +
+            '<td>' + b.barisExcel + '</td>' +
+            '<td>' + Utils.esc(d.nama || '-') + '</td>' +
+            '<td>' + Utils.esc(d.jk ? (d.jk === 'Laki-laki' ? 'L' : 'P') : '-') + '</td>' +
+            '<td>' + Utils.esc(d.tgl_bergabung ? ExcelAtlet.fmtTglIndo(d.tgl_bergabung) : '-') + '</td>' +
+            '<td>' + Utils.esc(d.tgl_lahir ? ExcelAtlet.fmtTglIndo(d.tgl_lahir) : '-') + '</td>' +
+            '<td>' + Utils.esc(d.agama || '-') + '</td>' +
+            '<td>' + Utils.esc(d.sekolah || '-') + '</td>' +
+            '<td class="align-center">' + UI.badge(label[b.status] || b.status, warna[b.status] || 'primary') + '</td>' +
+            '<td class="small">' + Utils.esc((b.pesan || []).join(' ') || '-') + '</td>' +
+            '</tr>';
+        }).join('') +
+        '</tbody></table></div>';
+    }
+
+    function setelahBaca(hasil) {
+      state.baris = hasil.baris || [];
+      tampilkanGalat('');
+      renderRingkasan();
+      renderPratinjau();
+      var ada = state.baris.some(function (b) { return b.status === 'error' || b.status === 'duplikat'; });
+      btnLaporan.disabled = !ada;
+      btnSimpan.disabled = !state.baris.some(function (b) {
+        return b.status === 'valid' || b.status === 'peringatan' || b.status === 'duplikat';
+      });
+    }
+
+    function prosesFile(file) {
+      tampilkanGalat('');
+      elNama.textContent = file ? ('Berkas: ' + file.name + ' (' + Math.round(file.size / 1024) + ' KB)') : '';
+      if (typeof ExcelAtlet === 'undefined' || !ExcelAtlet) {
+        tampilkanGalat('Modul Excel tidak tersedia.');
+        return;
+      }
+      ExcelAtlet.baca(file, Store.all('athletes')).then(setelahBaca, function (err) {
+        state.baris = [];
+        renderRingkasan();
+        renderPratinjau();
+        btnSimpan.disabled = true;
+        btnLaporan.disabled = true;
+        tampilkanGalat(err && err.message ? err.message : 'Berkas tidak bisa dibaca.');
+      });
+    }
+
+    drop.addEventListener('click', function () { input.click(); });
+    drop.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
     });
+    input.addEventListener('change', function () {
+      if (input.files && input.files[0]) prosesFile(input.files[0]);
+    });
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) {
+        e.preventDefault();
+        drop.classList.add('seret');
+      });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) {
+        e.preventDefault();
+        drop.classList.remove('seret');
+      });
+    });
+    drop.addEventListener('drop', function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) prosesFile(f);
+    });
+
+    btnLaporan.addEventListener('click', function () {
+      if (typeof ExcelAtlet === 'undefined' || !ExcelAtlet) return;
+      ExcelAtlet.unduhLaporanError(state.baris);
+    });
+
+    btnSimpan.addEventListener('click', function () {
+      if (state.diproses || !state.baris.length) return;
+      var mode = elDuplikat.value;
+      UI.confirmDialog(
+        'Simpan data ke daftar atlet? Baris valid akan ditambahkan sebagai atlet baru' +
+        (mode === 'perbarui' ? ' dan baris duplikat akan memperbarui data yang sudah ada' : ', baris duplikat akan dilewati') + '.',
+        'Konfirmasi Simpan'
+      ).then(function (ok) {
+        if (!ok) return;
+        state.diproses = true;
+        btnSimpan.disabled = true;
+        btnLaporan.disabled = true;
+        elKemajuan.innerHTML = '<div class="mt-2"><div class="small muted" id="impor-progres-teks">Menyimpan...</div>' +
+          '<div class="bar-track" style="margin-top:6px"><div class="bar-fill" id="impor-bar" style="width:0%"></div></div></div>';
+        ExcelAtlet.simpan(state.baris, { duplikat: mode }, function (sudah, total) {
+          var p = total ? Math.round(sudah / total * 100) : 100;
+          var bar = document.getElementById('impor-bar');
+          var teks = document.getElementById('impor-progres-teks');
+          if (bar) bar.style.width = p + '%';
+          if (teks) teks.textContent = 'Menyimpan ' + sudah + ' dari ' + total + ' baris...';
+        }).then(function (h) {
+          state.diproses = false;
+          elKemajuan.innerHTML =
+            '<div class="card mt-2"><div class="card-title">' + UI.icon('save', 18) + 'Hasil Impor</div>' +
+            '<p class="mb-0"><b>' + h.berhasil + '</b> berhasil ditambahkan' +
+            (h.diperbarui ? ', <b>' + h.diperbarui + '</b> diperbarui' : '') +
+            (h.dilewati ? ', <b>' + h.dilewati + '</b> dilewati (duplikat)' : '') +
+            (h.gagal ? ', <b>' + h.gagal + '</b> gagal' : '') + '.</p>' +
+            (h.gagal ? '<p class="small muted mt-1">Unduh laporan error untuk melihat rinciannya.</p>' : '') +
+            '</div>';
+          btnLaporan.disabled = !state.baris.some(function (b) { return b.status === 'error' || b.status === 'duplikat'; });
+          UI.toast('Impor selesai: ' + h.berhasil + ' berhasil, ' + h.dilewati + ' dilewati, ' + h.gagal + ' gagal.',
+            h.gagal ? 'danger' : 'success');
+          if (typeof selesai === 'function') selesai();
+        });
+      });
+    });
+  }
+
+  // Bilah aksi Daftar Atlet. Di layar kecil tombol Excel/impor digabung ke
+  // dalam menu dropdown "Data Excel" agar tidak meluber. Fitur Excel hanya
+  // untuk Superadmin (Pelatih Kepala).
+  function aksiDaftarAtletHtml(user) {
+    var superadmin = !!(user && user.role === 'pelatih_kepala');
+    return '' +
+      '<div class="aksi-grup">' +
+      '<button type="button" class="btn btn-sm btn-ghost aksi-item" data-kelola-jadwal>' + UI.icon('calendar', 18) + ' Kelola Jadwal & Kuota</button>' +
+      (superadmin
+        ? '<button type="button" class="btn btn-secondary aksi-item" data-unduh-template>' + UI.icon('save', 20) + ' Unduh Template</button>' +
+          '<button type="button" class="btn btn-secondary aksi-item" data-import-excel>' + UI.icon('refresh', 20) + ' Import Excel</button>' +
+          '<button type="button" class="btn btn-secondary aksi-item" data-ekspor-atlet>' + UI.icon('save', 20) + ' Ekspor Excel</button>' +
+          '<button type="button" class="btn btn-secondary aksi-toggle" data-aksi-toggle aria-expanded="false">' +
+          UI.icon('save', 18) + ' Data Excel</button>'
+        : '') +
+      '<button type="button" class="btn" data-add-atlet>' + UI.icon('plus', 20) + ' Tambah Atlet</button>' +
+      '</div>';
   }
 
   function daftarAtlet(root, user, app) {
     root.innerHTML =
       '<div class="page">' +
-      UI.pageHeader('Daftar Atlet', 'Cari, lihat detail, dan kelola data atlet.',
-        '<button type="button" class="btn btn-sm btn-ghost" data-kelola-jadwal>' + UI.icon('calendar', 18) + ' Kelola Jadwal &amp; Kuota</button>' +
-        '<button type="button" class="btn btn-secondary" data-ekspor-atlet>' + UI.icon('save', 20) + ' Ekspor Excel</button>' +
-        '<button type="button" class="btn" data-add-atlet>' + UI.icon('plus', 20) + ' Tambah Atlet</button>') +
+      UI.pageHeader('Daftar Atlet', 'Cari, lihat detail, dan kelola data atlet.', aksiDaftarAtletHtml(user)) +
       '<div class="card">' +
       '<div class="filter-bar">' +
       '<input class="input" id="filter-cari" placeholder="Cari nama atau ID atlet...">' +
@@ -673,7 +835,9 @@ var PagesCoach = (function () {
       select.value = current;
     }
 
-    function buildRows() {
+    // Daftar atlet yang sedang tampil (mengikuti seluruh filter aktif).
+    // Dipakai tabel DAN ekspor Excel supaya hasilnya selalu sama.
+    function barisTersaring() {
       var q = page.querySelector('#filter-cari').value.trim().toLowerCase();
       var jk = page.querySelector('#filter-jk').value;
       var sekolah = page.querySelector('#filter-sekolah').value;
@@ -681,7 +845,7 @@ var PagesCoach = (function () {
       var jenis = page.querySelector('#filter-jenis').value;
       var lengkap = page.querySelector('#filter-lengkap').value;
       var jadwal = page.querySelector('#filter-jadwal').value;
-      var rows = Store.all('athletes').filter(function (a) {
+      return Store.all('athletes').filter(function (a) {
         if (jk && a.jk !== jk) return false;
         if (sekolah && a.sekolah !== sekolah) return false;
         if (status && (a.status || 'aktif') !== status) return false;
@@ -698,6 +862,10 @@ var PagesCoach = (function () {
         if (q && (a.nama || '').toLowerCase().indexOf(q) === -1 && (a.id_atlet || '').toLowerCase().indexOf(q) === -1) return false;
         return true;
       });
+    }
+
+    function buildRows() {
+      var rows = barisTersaring();
 
       if (!rows.length) return UI.emptyState('Tidak ada atlet yang cocok.', 'users');
 
@@ -784,6 +952,38 @@ var PagesCoach = (function () {
     });
 
     page.addEventListener('click', function (e) {
+      var toggle = e.target.closest('[data-aksi-toggle]');
+      if (toggle) {
+        var grup = toggle.closest('.aksi-grup');
+        if (grup) {
+          var buka = grup.classList.toggle('terbuka');
+          toggle.setAttribute('aria-expanded', buka ? 'true' : 'false');
+        }
+        return;
+      }
+      // Fitur Excel hanya untuk Superadmin (Pelatih Kepala).
+      var fiturExcel = e.target.closest('[data-unduh-template],[data-import-excel],[data-ekspor-atlet]');
+      if (fiturExcel && (!user || user.role !== 'pelatih_kepala')) {
+        UI.toast('Fitur ini hanya untuk Superadmin.', 'danger');
+        return;
+      }
+      if (e.target.closest('[data-unduh-template]')) {
+        if (typeof ExcelAtlet === 'undefined' || !ExcelAtlet) {
+          UI.toast('Modul Excel tidak tersedia.', 'danger');
+          return;
+        }
+        UI.toast('Menyiapkan template Excel...', 'info');
+        ExcelAtlet.unduhTemplate().then(function () {
+          UI.toast('Template Excel berhasil diunduh.', 'success');
+        }).catch(function (err) {
+          UI.toast(err.message, 'danger');
+        });
+        return;
+      }
+      if (e.target.closest('[data-import-excel]')) {
+        bukaImportExcel(refresh);
+        return;
+      }
       if (e.target.closest('[data-kelola-jadwal]')) {
         if (typeof Jadwal !== 'undefined' && Jadwal && Jadwal.bukaKelola) {
           Jadwal.bukaKelola(refresh);
@@ -791,7 +991,7 @@ var PagesCoach = (function () {
         return;
       }
       if (e.target.closest('[data-ekspor-atlet]')) {
-        eksporDaftarAtlet().then(function () {
+        eksporDaftarAtlet(barisTersaring()).then(function () {
           UI.toast('Berkas Excel daftar atlet berhasil dibuat.', 'success');
         }).catch(function (err) {
           UI.toast(err.message, 'danger');

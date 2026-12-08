@@ -670,6 +670,109 @@ select.input {
   gap: 10px;
 }
 
+/* Bilah aksi yang melipat jadi dropdown di layar kecil. */
+.aksi-grup {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.aksi-grup .aksi-toggle {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .aksi-grup {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .aksi-grup .aksi-toggle {
+    display: inline-flex;
+  }
+
+  .aksi-grup .aksi-item {
+    display: none;
+  }
+
+  .aksi-grup.terbuka .aksi-item {
+    display: inline-flex;
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+/* Zona seret-untuk-unggah pada modal Import Excel. */
+.drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 22px 16px;
+  margin-top: 12px;
+  border: 2px dashed var(--line, #cbd5e1);
+  border-radius: var(--radius, 14px);
+  background: var(--bg, #f8fafc);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.drop-zone:hover,
+.drop-zone:focus-visible {
+  border-color: var(--primary-700, #0b3d91);
+  background: var(--primary-50, #eff6ff);
+  outline: none;
+}
+
+.drop-zone.seret {
+  border-color: var(--accent, #d62839);
+  background: #fff1f2;
+}
+
+.drop-zone-ikon {
+  color: var(--primary-700, #0b3d91);
+  display: inline-flex;
+}
+
+/* Ringkasan hasil pemindaian berkas impor. */
+.impor-ringkas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.impor-kartu {
+  flex: 1 1 110px;
+  min-width: 96px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+  background: #fff;
+  text-align: center;
+}
+
+.impor-kartu b {
+  display: block;
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+
+.impor-kartu small {
+  color: var(--muted, #64748b);
+  font-size: 0.76rem;
+}
+
+.impor-kartu.ok { border-color: #86efac; background: #f0fdf4; }
+.impor-kartu.warn { border-color: #fcd34d; background: #fffbeb; }
+.impor-kartu.danger { border-color: #fca5a5; background: #fef2f2; }
+.impor-kartu.info { border-color: #93c5fd; background: #eff6ff; }
+
 .tabs {
   display: flex;
   gap: 8px;
