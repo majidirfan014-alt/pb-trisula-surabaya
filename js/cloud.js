@@ -111,6 +111,19 @@ var Cloud = (function () {
     });
   }
 
+  // Untuk halaman PUBLIK (landing page): hanya memuat dokumen "landing"
+  // (konfigurasi, ringkasan angka, daftar atlet publik). TIDAK menarik
+  // koleksi users/athletes dan TIDAK memasang langganan push, sehingga data
+  // pribadi - termasuk hash kata sandi - tidak pernah turun ke peramban
+  // pengunjung. Ini juga yang membuat angka & daftar atlet selalu sumbernya
+  // data PB Trisula (mode club), bukan Ekstrakurikuler.
+  function initRingan() {
+    return muatSdk().then(function (ok) {
+      if (ok) muatLanding();
+      return ok;
+    });
+  }
+
   function diagnosa() {
     return {
       status: status,
@@ -327,8 +340,10 @@ var Cloud = (function () {
 
   function ringkasanTulis(data) {
     var isi = {
+      id: 'ringkasan',
       jumlahAtlet: Number(data && data.jumlahAtlet) || 0,
       jumlahAsisten: Number(data && data.jumlahAsisten) || 0,
+      pertandinganTerakhir: (data && data.pertandinganTerakhir) || null,
       diperbarui: new Date().toISOString()
     };
     return barisSimpan('landing', [{ id: 'ringkasan', data: isi }]).then(function () {
@@ -344,8 +359,43 @@ var Cloud = (function () {
       return {
         jumlahAtlet: Number(d.jumlahAtlet) || 0,
         jumlahAsisten: Number(d.jumlahAsisten) || 0,
+        pertandinganTerakhir: d.pertandinganTerakhir || null,
         diperbarui: d.diperbarui || ''
       };
+    });
+  }
+
+  /* ---------- daftar atlet publik (landing page) ----------
+     Dokumen "landing/daftar_atlet" hanya berisi field yang AMAN untuk
+     publik (id, nama, sekolah, jk, foto) dari atlet CLUB yang berstatus
+     aktif. Tidak ada no HP, alamat, orang tua, akun, atau hash sandi.
+     Data Ekstrakurikuler TIDAK pernah masuk ke sini. */
+
+  function daftarAtletTulis(daftar) {
+    var isi = {
+      id: 'daftar_atlet',
+      daftar: (Array.isArray(daftar) ? daftar : []).map(function (a) {
+        return {
+          id: a && a.id ? String(a.id) : '',
+          nama: a && a.nama ? String(a.nama) : '',
+          sekolah: a && a.sekolah ? String(a.sekolah) : '',
+          jk: a && a.jk ? String(a.jk) : '',
+          foto: (a && a.foto && String(a.foto).indexOf('data:') !== 0) ? String(a.foto) : ''
+        };
+      }),
+      diperbarui: new Date().toISOString()
+    };
+    return barisSimpan('landing', [{ id: 'daftar_atlet', data: isi }]).then(function () {
+      return true;
+    }).catch(function (e) {
+      throw e && e.kode ? e : galat('daftar-atlet/gagal', 'Gagal menyimpan daftar atlet publik.', String(e && e.message || e));
+    });
+  }
+
+  function daftarAtletBaca() {
+    return barisBaca('landing', 'daftar_atlet').then(function (d) {
+      if (!d) return null;
+      return Array.isArray(d.daftar) ? d.daftar : [];
     });
   }
 
@@ -630,25 +680,44 @@ var Cloud = (function () {
     koleksiMuat('landing').then(function (rows) {
       if (!rows || !rows.length) return;
       try {
-        // Koleksi "landing" bisa memuat beberapa dokumen (config + ringkasan).
-        // Ambil dokumen konfigurasi yang benar (yang punya isi/bernama config).
+        // Koleksi "landing" memuat beberapa dokumen:
+        //   config       -> isi landing page
+        //   ringkasan    -> jumlah atlet & asisten (angka publik)
+        //   daftar_atlet -> daftar atlet CLUB untuk galeri landing page
         var cfgRow = null;
         rows.forEach(function (r) {
-          if (!cfgRow && r && r.isi) cfgRow = r;
+          if (!r) return;
+          if (r.id === 'ringkasan') {
+            if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.terimaRingkasanDariCloud) {
+              try { LandingStore.terimaRingkasanDariCloud(r); } catch (e) {}
+            }
+            return;
+          }
+          if (r.id === 'daftar_atlet') {
+            if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.terimaDaftarPublikDariCloud) {
+              try { LandingStore.terimaDaftarPublikDariCloud(r.daftar || []); } catch (e) {}
+            }
+            return;
+          }
+          if (!cfgRow && r.isi) cfgRow = r;
         });
         if (!cfgRow) {
           rows.forEach(function (r) {
             if (!cfgRow && r && r.id === 'config') cfgRow = r;
           });
         }
-        var isi = cfgRow ? (cfgRow.isi || cfgRow) : rows[0];
-        if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.simpanDariCloud) {
-          LandingStore.simpanDariCloud(isi);
-        } else {
-          localStorage.setItem(CONFIG.PREFIX + 'landing', JSON.stringify(isi));
+        var isi = cfgRow ? (cfgRow.isi || cfgRow) : null;
+        if (isi) {
+          if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.simpanDariCloud) {
+            LandingStore.simpanDariCloud(isi);
+          } else {
+            localStorage.setItem(CONFIG.PREFIX + 'landing', JSON.stringify(isi));
+          }
         }
       } catch (e) {}
-      if (typeof PagesPublic !== 'undefined' && PagesPublic && typeof PagesPublic.init === 'function') {
+      if (typeof PagesPublic !== 'undefined' && PagesPublic && typeof PagesPublic.selesaiMuatCloud === 'function') {
+        try { PagesPublic.selesaiMuatCloud(); } catch (e) {}
+      } else if (typeof PagesPublic !== 'undefined' && PagesPublic && typeof PagesPublic.init === 'function') {
         try { PagesPublic.init(); } catch (e) {}
       }
     });
@@ -868,6 +937,7 @@ var Cloud = (function () {
   return {
     KONFIG: KONFIG,
     init: init,
+    initRingan: initRingan,
     siap: function () { return status === 'siap'; },
     status: function () { return status; },
     diagnosa: diagnosa,
@@ -880,6 +950,8 @@ var Cloud = (function () {
     fotoDbHapus: fotoDbHapus,
     ringkasanTulis: ringkasanTulis,
     ringkasanBaca: ringkasanBaca,
+    daftarAtletTulis: daftarAtletTulis,
+    daftarAtletBaca: daftarAtletBaca,
     validasiGambar: validasiGambar,
     validasiBerkas: validasiBerkas,
     unggahFoto: unggahFoto,

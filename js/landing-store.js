@@ -1050,6 +1050,7 @@ var LandingStore = (function () {
     var data = {
       jumlahAtlet: Number(isi && isi.jumlahAtlet) || 0,
       jumlahAsisten: Number(isi && isi.jumlahAsisten) || 0,
+      pertandinganTerakhir: (isi && isi.pertandinganTerakhir) || null,
       diperbarui: new Date().toISOString()
     };
     try {
@@ -1073,7 +1074,7 @@ var LandingStore = (function () {
     }
   }
 
-  // Muat ringkasan dari Firestore (publik) -> simpan lokal -> beri tahu
+  // Muat ringkasan dari cloud (publik) -> simpan lokal -> beri tahu
   // halaman agar render ulang. Dipanggil saat boot landing page.
   function muatRingkasan() {
     if (typeof Cloud === 'undefined' || !Cloud || typeof Cloud.ringkasanBaca !== 'function') {
@@ -1081,10 +1082,7 @@ var LandingStore = (function () {
     }
     return Promise.resolve(Cloud.ringkasanBaca()).then(function (data) {
       if (data && (data.jumlahAtlet !== undefined || data.jumlahAsisten !== undefined)) {
-        try {
-          localStorage.setItem(KEY_RINGKASAN, JSON.stringify(data));
-        } catch (e) {}
-        notify();
+        terimaRingkasanDariCloud(data);
       }
       return ambilRingkasan();
     }, function () {
@@ -1092,8 +1090,100 @@ var LandingStore = (function () {
     });
   }
 
-  // Hitung ringkasan dari data pengguna lokal (dipakai dashboard untuk
-  // memperbarui angka publik setiap kali pengguna berubah).
+  // Terima angka ringkasan dari cloud TANPA menulis balik (mencegah
+  // lingkaran tulis saat halaman publik memuat data).
+  function terimaRingkasanDariCloud(isi) {
+    var data = {
+      jumlahAtlet: Number(isi && isi.jumlahAtlet) || 0,
+      jumlahAsisten: Number(isi && isi.jumlahAsisten) || 0,
+      pertandinganTerakhir: (isi && isi.pertandinganTerakhir) || null,
+      diperbarui: (isi && isi.diperbarui) || new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(KEY_RINGKASAN, JSON.stringify(data));
+    } catch (e) {}
+    notify();
+    return data;
+  }
+
+  /* ---------- daftar atlet publik (galeri landing page) ----------
+     Hanya atlet PB Trisula (mode CLUB) yang berstatus aktif, dengan field
+     yang aman ditampilkan untuk publik. Data Ekstrakurikuler TIDAK pernah
+     ikut di sini. */
+
+  var KEY_DAFTAR_PUBLIK = CONFIG.PREFIX + 'daftar_atlet_publik';
+
+  function daftarPublikDariData() {
+    var out = [];
+    try {
+      // Store = koleksi PB Trisula (pbts_*) saja. Koleksi Ekstrakurikuler
+      // berada di EkskulStore (ekskul_*) dan tidak pernah dibaca di sini.
+      Store.all('athletes').forEach(function (a) {
+        if (!a || !a.nama) return;
+        if ((a.status || 'aktif') !== 'aktif') return;
+        out.push({
+          id: a.id || a.id_atlet || '',
+          nama: a.nama,
+          sekolah: a.sekolah || '',
+          jk: a.jk || '',
+          foto: (a.foto && String(a.foto).indexOf('data:') !== 0) ? a.foto : ''
+        });
+      });
+    } catch (e) {}
+    out.sort(function (x, y) {
+      return String(x.nama).toLowerCase() < String(y.nama).toLowerCase() ? -1 : 1;
+    });
+    return out;
+  }
+
+  function simpanDaftarPublik(daftar) {
+    var data = Array.isArray(daftar) ? daftar : daftarPublikDariData();
+    try {
+      localStorage.setItem(KEY_DAFTAR_PUBLIK, JSON.stringify(data));
+    } catch (e) {}
+    try {
+      if (typeof Cloud !== 'undefined' && Cloud && typeof Cloud.daftarAtletTulis === 'function') {
+        Promise.resolve(Cloud.daftarAtletTulis(data)).then(function () {}, function () {});
+      }
+    } catch (e) {}
+    notify();
+    return data;
+  }
+
+  function terimaDaftarPublikDariCloud(daftar) {
+    var data = Array.isArray(daftar) ? daftar : [];
+    try {
+      localStorage.setItem(KEY_DAFTAR_PUBLIK, JSON.stringify(data));
+    } catch (e) {}
+    notify();
+    return data;
+  }
+
+  function ambilDaftarPublik() {
+    try {
+      var raw = localStorage.getItem(KEY_DAFTAR_PUBLIK);
+      var d = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(d) && d.length) return d;
+    } catch (e) {}
+    // Belum ada salinan cloud: pakai data lokal bila tersedia (saat login).
+    return daftarPublikDariData();
+  }
+
+  function muatDaftarPublik() {
+    if (typeof Cloud === 'undefined' || !Cloud || typeof Cloud.daftarAtletBaca !== 'function') {
+      return Promise.resolve(ambilDaftarPublik());
+    }
+    return Promise.resolve(Cloud.daftarAtletBaca()).then(function (d) {
+      if (Array.isArray(d)) terimaDaftarPublikDariCloud(d);
+      return ambilDaftarPublik();
+    }, function () {
+      return ambilDaftarPublik();
+    });
+  }
+
+  // Hitung ringkasan dari data PB Trisula lokal (dipakai dashboard untuk
+  // memperbarui angka publik setiap kali data berubah). Hanya mode CLUB:
+  // koleksi `users`/`athletes` milik PB Trisula, bukan data Ekstrakurikuler.
   function hitungRingkasanDariPengguna() {
     var users = [];
     try {
@@ -1112,7 +1202,30 @@ var LandingStore = (function () {
         if (!rec || (rec.status || 'aktif') === 'aktif') atlet++;
       } else if (u.role === 'asisten') asisten++;
     });
-    return simpanRingkasan({ jumlahAtlet: atlet, jumlahAsisten: asisten });
+
+    // Angka atlet juga dihitung dari data atlet langsung agar tetap benar
+    // walau akun pengguna belum lengkap / belum tersambung.
+    var daftar = daftarPublikDariData();
+    if (daftar.length > atlet) atlet = daftar.length;
+
+    // Ringkasan pertandingan terakhir (data CLUB) untuk landing page.
+    var last = null;
+    try {
+      var matches = Store.all('matches').slice().sort(function (x, y) {
+        return String(y.tanggal || '') < String(x.tanggal || '') ? -1 : 1;
+      });
+      if (matches[0]) {
+        last = {
+          turnamen: matches[0].turnamen || '',
+          lawan: matches[0].lawan || '',
+          hasil: matches[0].hasil || '',
+          tanggal: matches[0].tanggal || ''
+        };
+      }
+    } catch (e) {}
+
+    simpanDaftarPublik(daftar);
+    return simpanRingkasan({ jumlahAtlet: atlet, jumlahAsisten: asisten, pertandinganTerakhir: last });
   }
 
   return {
@@ -1134,6 +1247,12 @@ var LandingStore = (function () {
     simpanRingkasan: simpanRingkasan,
     ambilRingkasan: ambilRingkasan,
     muatRingkasan: muatRingkasan,
+    terimaRingkasanDariCloud: terimaRingkasanDariCloud,
+    simpanDaftarPublik: simpanDaftarPublik,
+    terimaDaftarPublikDariCloud: terimaDaftarPublikDariCloud,
+    ambilDaftarPublik: ambilDaftarPublik,
+    muatDaftarPublik: muatDaftarPublik,
+    daftarPublikDariData: daftarPublikDariData,
     hitungRingkasanDariPengguna: hitungRingkasanDariPengguna,
     validasiEmail: validasiEmail,
     validasiUrl: validasiUrl,

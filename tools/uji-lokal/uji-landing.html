@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>UJI LANDING - data publik atlet</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 20px; color: #0f172a; background: #f8fafc; }
+  h1 { font-size: 1.15rem; }
+  button { min-height: 42px; padding: 8px 18px; border: 0; border-radius: 10px; background: #0b3d91; color: #fff; font-weight: 700; cursor: pointer; }
+  pre { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; white-space: pre-wrap; font-size: 12.5px; }
+</style>
+</head>
+<body>
+  <h1>Uji data publik landing page (Atlet Terdaftar / Asisten Pelatih)</h1>
+  <button type="button" id="jalan">Jalankan Uji</button>
+  <pre id="hasil">Menjalankan uji...</pre>
+  <pre id="galat"></pre>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/store.js"></script>
+  <script src="/js/ui.js"></script>
+  <script src="/js/landing-store.js"></script>
+  <script>
+  (function () {
+    var hasil = [];
+    var galat = [];
+    window.onerror = function (m, s, b) { galat.push('onerror: ' + m + ' @' + b); };
+    var errAsli = console.error.bind(console);
+    console.error = function () {
+      galat.push('console.error: ' + Array.prototype.slice.call(arguments).map(String).join(' '));
+      errAsli.apply(null, arguments);
+    };
+
+    function assert(nama, kondisi, detail) {
+      hasil.push({ nama: nama, ok: !!kondisi, detail: detail || '' });
+    }
+
+    function utama() {
+      hasil = []; galat = [];
+
+      // 3 atlet PB Trisula (mode CLUB) + 1 tidak aktif.
+      localStorage.setItem('pbts_athletes', JSON.stringify([
+        { id: 'a1', id_atlet: 'TRS001', nama: 'Budi Santoso', sekolah: 'SMP 1', jk: 'Laki-laki', status: 'aktif', no_hp: '0812', alamat: 'Jl. A', orang_tua: 'Bpk A', foto: 'https://contoh/foto-budi.jpg' },
+        { id: 'a2', id_atlet: 'TRS002', nama: 'Citra Ayu', sekolah: 'SMP 2', jk: 'Perempuan', status: 'aktif', foto: '' },
+        { id: 'a3', id_atlet: 'TRS003', nama: 'Dewi Lestari', sekolah: 'SMP 3', jk: 'Perempuan', status: 'aktif', foto: 'data:image/png;base64,AAAA' },
+        { id: 'a4', id_atlet: 'TRS004', nama: 'Eko Cuti', sekolah: 'SMP 4', jk: 'Laki-laki', status: 'cuti' }
+      ]));
+      // 5 siswa Ekstrakurikuler - TIDAK boleh ikut terhitung.
+      localStorage.setItem('ekskul_students', JSON.stringify([
+        { id: 'e1', id_siswa: 'EKS-001', nama: 'Siswa Ekskul 1', status: 'aktif' },
+        { id: 'e2', id_siswa: 'EKS-002', nama: 'Siswa Ekskul 2', status: 'aktif' },
+        { id: 'e3', id_siswa: 'EKS-003', nama: 'Siswa Ekskul 3', status: 'aktif' },
+        { id: 'e4', id_siswa: 'EKS-004', nama: 'Siswa Ekskul 4', status: 'aktif' },
+        { id: 'e5', id_siswa: 'EKS-005', nama: 'Siswa Ekskul 5', status: 'aktif' }
+      ]));
+      localStorage.setItem('pbts_users', JSON.stringify([
+        { id: 'u1', role: 'atlet', status: 'aktif', id_atlet: 'TRS001', user_id: 'u1' },
+        { id: 'u2', role: 'atlet', status: 'aktif', id_atlet: 'TRS002' },
+        { id: 'u3', role: 'atlet', status: 'aktif', id_atlet: 'TRS003' },
+        { id: 'u4', role: 'asisten', status: 'aktif', nama: 'Asisten 1' },
+        { id: 'u5', role: 'asisten', status: 'aktif', nama: 'Asisten 2' },
+        { id: 'u6', role: 'asisten', status: 'nonaktif', nama: 'Asisten Nonaktif' },
+        { id: 'u7', role: 'pelatih_kepala', status: 'aktif' }
+      ]));
+      localStorage.setItem('pbts_matches', JSON.stringify([
+        { id: 'm1', tanggal: '2026-01-01', turnamen: 'Lama', lawan: 'X', hasil: 'Kalah' },
+        { id: 'm2', tanggal: '2026-06-01', turnamen: 'Terbaru', lawan: 'Tim Y', hasil: 'Menang' }
+      ]));
+
+      var daftar = LandingStore.daftarPublikDariData();
+      assert('Daftar publik hanya berisi atlet CLUB yang aktif (3)', daftar.length === 3,
+        daftar.map(function (d) { return d.nama; }).join(','));
+      assert('Atlet berstatus cuti tidak ikut', !daftar.filter(function (d) { return d.nama === 'Eko Cuti'; }).length);
+      assert('Siswa Ekstrakurikuler TIDAK ikut ke daftar publik',
+        !daftar.filter(function (d) { return String(d.nama).indexOf('Ekskul') !== -1; }).length,
+        daftar.map(function (d) { return d.nama; }).join(','));
+      assert('Field publik aman: tidak ada no_hp/alamat/orang_tua',
+        daftar.every(function (d) {
+          return d.no_hp === undefined && d.alamat === undefined && d.orang_tua === undefined &&
+            d.password_hash === undefined;
+        }), JSON.stringify(daftar[0]));
+      assert('Foto base64 tidak disertakan di data publik',
+        daftar.filter(function (d) { return d.nama === 'Dewi Lestari'; })[0].foto === '');
+      assert('Foto URL disertakan',
+        daftar.filter(function (d) { return d.nama === 'Budi Santoso'; })[0].foto === 'https://contoh/foto-budi.jpg');
+
+      var r = LandingStore.hitungRingkasanDariPengguna();
+      assert('Jumlah atlet publik = 3 (bukan 8 dengan siswa ekskul)', r.jumlahAtlet === 3, 'jumlahAtlet=' + r.jumlahAtlet);
+      assert('Jumlah asisten = 2 (yang nonaktif tidak dihitung)', r.jumlahAsisten === 2, 'jumlahAsisten=' + r.jumlahAsisten);
+      assert('Ringkasan memuat pertandingan terakhir',
+        !!r.pertandinganTerakhir && r.pertandinganTerakhir.turnamen === 'Terbaru',
+        JSON.stringify(r.pertandinganTerakhir));
+
+      var lokal = LandingStore.ambilRingkasan();
+      assert('Ringkasan tersimpan lokal untuk halaman publik',
+        !!lokal && lokal.jumlahAtlet === 3 && lokal.jumlahAsisten === 2, JSON.stringify(lokal));
+
+      var publik = LandingStore.ambilDaftarPublik();
+      assert('Halaman publik membaca daftar atlet yang sama', Array.isArray(publik) && publik.length === 3,
+        publik.length);
+
+      // Simulasi ringkasan lama yang masih 0: angka tidak boleh kembali ke 0.
+      localStorage.setItem('pbts_ringkasan', JSON.stringify({ jumlahAtlet: 0, jumlahAsisten: 11, diperbarui: 'lama' }));
+      var segar = LandingStore.daftarPublikDariData();
+      assert('Data lama yang masih 0 tidak menutupi data sebenarnya', segar.length === 3, segar.length);
+
+      // Terima dari cloud tanpa memicu tulis balik.
+      var diterima = LandingStore.terimaRingkasanDariCloud({ jumlahAtlet: 3, jumlahAsisten: 2, diperbarui: 'baru' });
+      assert('terimaRingkasanDariCloud menyimpan tanpa mengubah angka',
+        diterima.jumlahAtlet === 3 && diterima.jumlahAsisten === 2);
+
+      tutup();
+    }
+
+    function tutup() {
+      var teks = hasil.map(function (h) {
+        return (h.ok ? 'OK   ' : 'GAGAL') + ' | ' + h.nama + (h.detail ? ' | ' + h.detail : '');
+      }).join('\n');
+      var jmlOk = hasil.filter(function (h) { return h.ok; }).length;
+      teks += '\n\nRINGKASAN: ' + jmlOk + '/' + hasil.length + ' lulus';
+      teks += '\nGALAT CONSOLE: ' + (galat.length ? galat.length + ' galat' : 'tidak ada');
+      document.getElementById('hasil').textContent = teks;
+      document.getElementById('galat').textContent = galat.length ? galat.join('\n') : '(tidak ada galat)';
+      document.title = 'UJI-SELESAI ' + jmlOk + '/' + hasil.length + (galat.length ? ' GALAT:' + galat.length : ' TANPA-GALAT');
+    }
+
+    document.getElementById('jalan').addEventListener('click', utama);
+    window.addEventListener('DOMContentLoaded', utama);
+  })();
+  </script>
+</body>
+</html>

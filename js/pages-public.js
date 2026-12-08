@@ -343,12 +343,17 @@ var PagesPublic = (function () {
   }
 
   function renderSummary() {
-    // Angka publik: utamakan dokumen ringkasan (bisa dibaca lintas perangkat
-    // tanpa membuka data pribadi); cadangan: hitung dari data lokal — dan
-    // jumlah atlet juga dihitung dari koleksi athletes agar tetap benar
-    // walau data akun pengguna belum lengkap.
+    // Angka publik diambil dari dokumen ringkasan (angka saja, tanpa data
+    // pribadi) dan daftar atlet publik - keduanya hanya berisi data PB
+    // Trisula (mode CLUB), tidak pernah data Ekstrakurikuler. Bila data
+    // lokal tersedia (saat login), hitungan dipakai ulang agar angka tidak
+    // pernah tertinggal (mis. ringkasan lama masih 0).
     var ringkasan = (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.ambilRingkasan)
       ? LandingStore.ambilRingkasan() : null;
+    var daftar = (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.ambilDaftarPublik)
+      ? LandingStore.ambilDaftarPublik() : [];
+
+    var atletDariDaftar = Array.isArray(daftar) ? daftar.length : 0;
     var users = Store.all('users');
     var atletDariUsers = users.filter(function (u) {
       if (u.role !== 'atlet' || u.status === 'nonaktif') return false;
@@ -360,14 +365,23 @@ var PagesPublic = (function () {
     var atletDariData = Store.count('athletes', function (a) {
       return (a.status || 'aktif') === 'aktif';
     });
-    var totalAtlet = (ringkasan && ringkasan.jumlahAtlet !== undefined)
-      ? Number(ringkasan.jumlahAtlet) || 0
-      : Math.max(atletDariUsers, atletDariData);
-    var totalAsisten = (ringkasan && ringkasan.jumlahAsisten !== undefined)
-      ? Number(ringkasan.jumlahAsisten) || 0
-      : users.filter(function (u) {
-        return u.role === 'asisten' && u.status !== 'nonaktif';
-      }).length;
+
+    // Ambil yang paling besar dari sumber yang benar-benar tersedia,
+    // sehingga data lama yang masih 0 tidak pernah menutupi data baru.
+    var totalAtlet = atletDariDaftar;
+    if (atletDariUsers > totalAtlet) totalAtlet = atletDariUsers;
+    if (atletDariData > totalAtlet) totalAtlet = atletDariData;
+    if (!totalAtlet && ringkasan && ringkasan.jumlahAtlet !== undefined) {
+      totalAtlet = Number(ringkasan.jumlahAtlet) || 0;
+    }
+
+    var asistenLokal = users.filter(function (u) {
+      return u.role === 'asisten' && u.status !== 'nonaktif';
+    }).length;
+    var totalAsisten = asistenLokal;
+    if (!totalAsisten && ringkasan && ringkasan.jumlahAsisten !== undefined) {
+      totalAsisten = Number(ringkasan.jumlahAsisten) || 0;
+    }
 
     countUp(document.getElementById('summary-total-atlet'), totalAtlet);
     countUp(document.getElementById('summary-total-asisten'), totalAsisten);
@@ -380,6 +394,9 @@ var PagesPublic = (function () {
 
     var matches = Utils.sortBy(Store.all('matches'), 'tanggal', 'desc');
     var last = matches[0];
+    // Halaman publik tidak menarik koleksi pertandingan; ambil ringkasannya
+    // dari dokumen publik bila data lokal tidak tersedia.
+    if (!last && ringkasan && ringkasan.pertandinganTerakhir) last = ringkasan.pertandinganTerakhir;
     var lastBox = document.getElementById('summary-pertandingan-detail');
     if (lastBox) {
       if (last) {
@@ -751,9 +768,17 @@ var PagesPublic = (function () {
   function renderGallery() {
     var host = document.getElementById('public-gallery');
     if (!host) return;
-    var athletes = Utils.sortBy(Store.all('athletes'), 'nama', 'asc').filter(function (a) {
-      return (a.status || 'aktif') === 'aktif';
-    });
+    // Sumber utama: daftar atlet PUBLIK (hanya PB Trisula / mode CLUB,
+    // field aman untuk publik). Data lokal dipakai sebagai cadangan saat
+    // dashboard terbuka. Data Ekstrakurikuler tidak pernah tampil di sini.
+    var sumber = (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.ambilDaftarPublik)
+      ? LandingStore.ambilDaftarPublik() : [];
+    if (!sumber || !sumber.length) {
+      sumber = Utils.sortBy(Store.all('athletes'), 'nama', 'asc').filter(function (a) {
+        return (a.status || 'aktif') === 'aktif' && a.nama;
+      });
+    }
+    var athletes = Utils.sortBy(sumber || [], 'nama', 'asc');
 
     if (!athletes.length) {
       host.innerHTML = '<div class="empty-state">' + UI.icon('users', 40) + '<p>Belum ada atlet terdaftar.</p></div>';
@@ -951,6 +976,12 @@ var PagesPublic = (function () {
     });
   }
 
+  // Dipanggil Cloud.setelah dokumen "landing" selesai dimuat.
+  function selesaiMuatCloud() {
+    landing = null;
+    renderSemua();
+  }
+
   function init() {
     landing = null;
     renderLightbox();
@@ -958,15 +989,21 @@ var PagesPublic = (function () {
     bindNav();
     bindNavAktif();
     bindStripNomor();
-    if (typeof Cloud !== 'undefined' && Cloud && Cloud.init) {
-      Cloud.init().then(function () {
-        if (Cloud.siap && Cloud.siap() && Cloud.migrasiFotoLama) {
-          Cloud.migrasiFotoLama().then(function () {
-            landing = null;
-            renderSemua();
-          }, function () {});
-        }
-      }, function () {});
+    // Halaman publik hanya memuat dokumen "landing" (konfigurasi + angka +
+    // daftar atlet publik) - TIDAK menarik data pengguna/atlet mentah.
+    if (typeof Cloud !== 'undefined' && Cloud && Cloud.initRingan) {
+      Cloud.initRingan().then(function () {
+        return Promise.all([
+          typeof LandingStore !== 'undefined' && LandingStore && LandingStore.muatRingkasan ? LandingStore.muatRingkasan() : null,
+          typeof LandingStore !== 'undefined' && LandingStore && LandingStore.muatDaftarPublik ? LandingStore.muatDaftarPublik() : null
+        ]);
+      }).then(function () {
+        landing = null;
+        renderSemua();
+      }, function () {
+        landing = null;
+        renderSemua();
+      });
     }
     LandingStore.subscribe(function () {
       landing = null;
@@ -996,6 +1033,7 @@ var PagesPublic = (function () {
 
   return {
     init: init,
+    selesaiMuatCloud: selesaiMuatCloud,
     renderKeluarga: renderKeluarga
   };
 })();

@@ -412,12 +412,14 @@ var App = (function () {
     }
 
     // Perbarui ringkasan publik (jumlah atlet & asisten untuk landing page)
-    // setiap kali data pengguna berubah, dan sekali saat awal.
+    // setiap kali data berubah, dan sekali saat awal. Hanya data PB Trisula
+    // (mode CLUB) yang dihitung - data Ekstrakurikuler tidak ikut.
     if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.hitungRingkasanDariPengguna) {
       try {
         LandingStore.hitungRingkasanDariPengguna();
         subscribe('users', LandingStore.hitungRingkasanDariPengguna);
         subscribe('athletes', LandingStore.hitungRingkasanDariPengguna);
+        subscribe('matches', LandingStore.hitungRingkasanDariPengguna);
       } catch (e) {}
     }
 

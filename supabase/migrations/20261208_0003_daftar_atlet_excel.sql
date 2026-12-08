@@ -14,6 +14,44 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
+-- 0. FUNGSI BANTU
+--    Dibuat di sini juga agar berkas ini BERDIRI SENDIRI (bisa dijalankan
+--    tanpa harus menjalankan berkas migrasi sebelumnya lebih dulu).
+-- ---------------------------------------------------------------------
+create extension if not exists pgcrypto;
+
+create table if not exists public.profil (
+  id       text primary key,
+  userId   uuid,
+  username text,
+  nama     text,
+  peran    text,
+  idAtlet  text,
+  status   text not null default 'aktif'
+);
+
+create or replace function public.peran_saya()
+returns text
+language sql stable security definer set search_path = public
+as $$
+  select coalesce((select peran from public.profil where userId = auth.uid()), 'anon')
+$$;
+
+create or replace function public.profil_saya()
+returns text
+language sql stable security definer set search_path = public
+as $$
+  select (select id from public.profil where userId = auth.uid())
+$$;
+
+create or replace function public.atlet_saya()
+returns text
+language sql stable security definer set search_path = public
+as $$
+  select (select idAtlet from public.profil where userId = auth.uid())
+$$;
+
+-- ---------------------------------------------------------------------
 -- 1. TABEL + KOLOM
 --    Semua boleh NULL kecuali `nama`.
 -- ---------------------------------------------------------------------
