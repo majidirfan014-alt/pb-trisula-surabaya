@@ -2984,7 +2984,7 @@ section[id],
 @media (max-width: 600px) {
   .skala-btns {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 8px;
   }
 

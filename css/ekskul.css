@@ -264,6 +264,9 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* Ruang ekstra di bawah daftar kartu sebesar tinggi tombol sticky
+     (+ safe area) supaya isi paling bawah tidak tertutup tombol Simpan. */
+  padding-bottom: calc(var(--bottomnav-h, 68px) + env(safe-area-inset-bottom, 0px) + 24px);
 }
 
 .kartu-siswa {
@@ -347,11 +350,15 @@
   transform: rotate(-90deg);
 }
 
-/* Accordion: tinggi beranimasi halus saat kartu dibuka. */
+/* Accordion: tinggi beranimasi halus saat kartu dibuka.
+   overflow:hidden dipindah ke wadah baris (.kartu-isi) supaya hanya bekerja
+   selama animasi; setelah terbuka tinggi baris = tinggi konten sehingga isi
+   paling bawah (Kedisiplinan, Catatan) tidak pernah terpotong. */
 .kartu-isi {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows 0.28s ease;
+  overflow: hidden;
 }
 
 .kartu-siswa.buka .kartu-isi {
@@ -359,8 +366,9 @@
 }
 
 .kartu-isi-dalam {
-  overflow: hidden;
+  overflow: visible;
   min-height: 0;
+  min-width: 0;
   padding: 0 14px;
 }
 
@@ -373,13 +381,21 @@
   grid-template-columns: 1fr;
   gap: 14px;
   padding-top: 4px;
+  min-width: 0;
 }
 
 @media (min-width: 900px) {
   .kartu-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: start;
   }
+}
+
+/* Kolom nilai boleh menyusut sampai lebar kolomnya (tanpa min-content),
+   sehingga judul membungkus dan pemilih 1-10 tidak memotong kolom sebelah. */
+.bagian-nilai {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .bagian-judul {
@@ -389,6 +405,8 @@
   margin-bottom: 8px;
   padding-bottom: 6px;
   border-bottom: 2px solid var(--primary-100);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Tombol simpan melekat di bagian bawah (di atas navigasi bawah HP). */
@@ -960,6 +978,7 @@
   padding: 10px 12px;
   margin-bottom: 10px;
   background: var(--card, #fff);
+  min-width: 0;
 }
 
 .skala10-head {
@@ -981,20 +1000,22 @@
   user-select: none;
 }
 
+/* Pemilih angka: flex + wrap sehingga tidak pernah melewati tepi kartu.
+   Layar sempit / kolom sempit -> 5 tombol per baris (dua baris 5+5),
+   layar lebar -> 10 tombol satu baris. Lebar tombol menyesuaikan ruang. */
 .skala10-btns {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-}
-
-@media (min-width: 640px) {
-  .skala10-btns {
-    grid-template-columns: repeat(10, 1fr);
-  }
+  min-width: 0;
 }
 
 .skala10-btn {
+  flex: 1 1 calc(20% - 8px);
+  min-width: 30px;
+  max-width: 72px;
   min-height: 44px;
+  padding: 0 4px;
   border-radius: 999px;
   border: 1.5px solid var(--line, #e2e8f0);
   background: #fff;
@@ -1002,6 +1023,14 @@
   font-size: 0.95rem;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+@media (min-width: 640px) {
+  .skala10-btn {
+    flex: 1 1 calc(10% - 8px);
+    min-width: 32px;
+    max-width: 64px;
+  }
 }
 
 .skala10-btn:hover:not(:disabled) {

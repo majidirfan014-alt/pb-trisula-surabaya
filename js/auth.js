@@ -1,10 +1,10 @@
 var Auth = (function () {
   var SESSION_KEY = CONFIG.PREFIX + 'session';
 
-  // Kredensial awal akun Pelatih Kepala (dipakai untuk pembuatan data awal
-  // dan migrasi akun lama). Yang tersimpan di penyimpanan selalu berupa
-  // hash + salt, bukan kata sandi polos.
-  var AKUN_ADMIN = { username: 'superadmin', password: 'galohganteng123' };
+  // Nama akun Pelatih Kepala (Superadmin). TIDAK ADA kata sandi bawaan yang
+  // ditulis di kode/repository: akun baru dibuat tanpa kata sandi, lalu
+  // pemilik instalasi mengaturnya sendiri lewat alur "Atur kata sandi baru".
+  var AKUN_ADMIN = { username: 'superadmin' };
 
   function makeSalt() {
     var bytes = new Uint8Array(16);
@@ -111,6 +111,17 @@ var Auth = (function () {
       if (user.status === 'nonaktif') {
         throw new Error('Akun Anda dinonaktifkan. Hubungi pelatih kepala.');
       }
+      // Akun yang belum memiliki kata sandi (hasil seed/migrasi) diarahkan ke
+      // alur "Atur kata sandi baru" alih-alih ditolak.
+      if (user.sandi_belum_diatur || !user.password_hash) {
+        return {
+          perluAturSandi: true,
+          userId: user.id,
+          nama: user.nama,
+          username: user.username,
+          role: user.role
+        };
+      }
       return hashPassword(password, user.password_salt).then(function (hash) {
         if (hash !== user.password_hash) {
           throw new Error('ID/nama pengguna atau kata sandi salah.');
@@ -139,14 +150,33 @@ var Auth = (function () {
       Store.update('users', lama.id, { status: 'nonaktif' });
       return Promise.resolve(0);
     }
+    // Hanya ganti nama pengguna; kata sandi lama (hash) TIDAK disentuh.
+    // Bila akun lama tidak punya hash, wajib mengatur kata sandi baru sekali.
+    var patch = { username: AKUN_ADMIN.username };
+    if (!lama.password_hash) patch.sandi_belum_diatur = true;
+    Store.update('users', lama.id, patch);
+    return Promise.resolve(1);
+  }
+
+  // Atur kata sandi pertama untuk akun yang dibuat tanpa kata sandi
+  // (flag sandi_belum_diatur). Sekali diatur, flag dibersihkan.
+  function aturSandiAwal(userId, newPassword) {
+    var user = Store.find('users', userId);
+    if (!user) return Promise.reject(new Error('Pengguna tidak ditemukan.'));
+    if (!user.sandi_belum_diatur && user.password_hash) {
+      return Promise.reject(new Error('Akun ini sudah memiliki kata sandi.'));
+    }
+    if (String(newPassword || '').length < 6) {
+      return Promise.reject(new Error('Kata sandi minimal 6 karakter.'));
+    }
     var salt = makeSalt();
-    return hashPassword(AKUN_ADMIN.password, salt).then(function (hash) {
-      Store.update('users', lama.id, {
-        username: AKUN_ADMIN.username,
+    return hashPassword(newPassword, salt).then(function (hash) {
+      Store.update('users', userId, {
         password_hash: hash,
-        password_salt: salt
+        password_salt: salt,
+        sandi_belum_diatur: false
       });
-      return 1;
+      return true;
     });
   }
 
@@ -296,25 +326,26 @@ var Auth = (function () {
     localStorage.setItem(CONFIG.PREFIX + 'log_parameters', JSON.stringify(defaults.log_parameters));
     localStorage.setItem(CONFIG.PREFIX + 'test_types', JSON.stringify(defaults.test_types));
 
-    var salt = makeSalt();
-    return hashPassword(AKUN_ADMIN.password, salt).then(function (hash) {
-      Store.insert('users', {
-        // ID tetap: mencegah akun superadmin ganda saat data digabung dari
-        // banyak perangkat (tiap instalasi dulu membuat ID acak sendiri).
-        id: 'usr_superadmin',
-        nama: 'Ahmad Fauzi',
-        username: AKUN_ADMIN.username,
-        role: 'pelatih_kepala',
-        id_atlet: null,
-        athlete_id: null,
-        password_hash: hash,
-        password_salt: salt,
-        status: 'aktif',
-        no_hp: '081211112222',
-        foto: ''
-      });
-      return true;
+    // Akun Pelatih Kepala (Superadmin) dibuat TANPA kata sandi dan tanpa
+    // teks sandi apa pun di kode/repository. Pemilik instalasi mengisi
+    // kata sandinya sendiri lewat alur "Atur kata sandi baru" saat login
+    // pertama. ID tetap: mencegah akun superadmin ganda saat data digabung
+    // dari banyak perangkat (tiap instalasi dulu membuat ID acak sendiri).
+    Store.insert('users', {
+      id: 'usr_superadmin',
+      nama: 'Ahmad Fauzi',
+      username: AKUN_ADMIN.username,
+      role: 'pelatih_kepala',
+      id_atlet: null,
+      athlete_id: null,
+      password_hash: '',
+      password_salt: '',
+      sandi_belum_diatur: true,
+      status: 'aktif',
+      no_hp: '081211112222',
+      foto: ''
     });
+    return Promise.resolve(true);
   }
 
   // Gabungkan duplikat akun/atlet yang muncul dari penggabungan data
@@ -675,6 +706,7 @@ var Auth = (function () {
     require: require,
     changePassword: changePassword,
     resetPassword: resetPassword,
+    aturSandiAwal: aturSandiAwal,
     createUser: createUser,
     registerAthlete: registerAthlete,
     registerAsisten: registerAsisten,

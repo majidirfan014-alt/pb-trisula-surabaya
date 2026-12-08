@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b3d91">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <title>Masuk — PB TRISULA SURABAYA</title>
-  <link rel="stylesheet" href="css/style.css?v=10">
+  <link rel="stylesheet" href="css/style.css?v=11">
 </head>
 <body>
   <div class="auth-wrap">
@@ -51,6 +51,33 @@
           <button class="btn btn-block" type="submit">Masuk</button>
         </form>
 
+        <div id="atur-sandi-panel" hidden>
+          <div class="auth-head">
+            <h1>Atur Kata Sandi Baru</h1>
+            <p>Akun <b id="atur-sandi-akun"></b> belum memiliki kata sandi.<br>Buat kata sandi baru untuk melanjutkan.</p>
+          </div>
+          <form id="atur-sandi-form" novalidate>
+            <div class="field">
+              <label class="label" for="f-sandi-baru">Kata Sandi Baru <span class="req">*</span></label>
+              <div class="pw-wrap">
+                <input class="input" type="password" id="f-sandi-baru" name="sandi_baru" placeholder="Minimal 6 karakter" autocomplete="new-password" required>
+                <button type="button" class="pw-toggle" data-pw-toggle="f-sandi-baru">Lihat</button>
+              </div>
+              <div class="field-error" data-error-for="sandi_baru"></div>
+            </div>
+            <div class="field">
+              <label class="label" for="f-sandi-ulang">Ulangi Kata Sandi Baru <span class="req">*</span></label>
+              <div class="pw-wrap">
+                <input class="input" type="password" id="f-sandi-ulang" name="sandi_ulang" placeholder="Ketik ulang kata sandi baru" autocomplete="new-password" required>
+                <button type="button" class="pw-toggle" data-pw-toggle="f-sandi-ulang">Lihat</button>
+              </div>
+              <div class="field-error" data-error-for="sandi_ulang"></div>
+            </div>
+            <button class="btn btn-block" type="submit">Simpan Kata Sandi</button>
+            <button class="btn btn-ghost btn-block mt-1" type="button" id="atur-sandi-batal">Batal</button>
+          </form>
+        </div>
+
         <div class="auth-foot">
           Belum punya akun? <a href="register.html">Daftar sebagai atlet</a><br>
           <a href="index.html">← Kembali ke beranda</a>
@@ -61,12 +88,12 @@
 
   <script src="js/config.js?v=10"></script>
   <script src="js/utils.js?v=10"></script>
-  <script src="js/store.js?v=10"></script>
-  <script src="js/cloud.js?v=10"></script>
-  <script src="js/auth.js?v=10"></script>
+  <script src="js/store.js?v=11"></script>
+  <script src="js/cloud.js?v=11"></script>
+  <script src="js/auth.js?v=12"></script>
   <script src="js/ui.js?v=10"></script>
   <script src="js/docs.js?v=10"></script>
-  <script src="js/pages-auth.js?v=10"></script>
+  <script src="js/pages-auth.js?v=12"></script>
   <script>
     (function () {
       var jalan = false;

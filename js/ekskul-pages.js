@@ -4810,6 +4810,18 @@ var EkskulPages = (function () {
         '</div>';
     }
 
+    // Cadangan data lokal browser (localStorage + IndexedDB) ke satu JSON.
+    html += '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('save', 22) + 'Cadangan Data Lokal</div>' +
+      '<p class="hint-kecil">Unduh seluruh data yang tersimpan di browser ini (sekolah, guru, pelatih, siswa, penilaian, ' +
+      'absensi, jurnal, pertandingan, pengaturan role & grade, foto jurnal) menjadi <b>satu berkas JSON</b>. ' +
+      'Gunakan sebelum berpindah perangkat. Tidak ada data yang dihapus oleh tombol ini.</p>' +
+      '<div class="flex gap-1 flex-wrap items-center">' +
+      '<button type="button" class="btn" id="ekspor-cadangan">' + UI.icon('save', 18) + ' Ekspor Cadangan (JSON)</button>' +
+      '<button type="button" class="btn btn-secondary" id="ekspor-cadangan-ringan">Ekspor tanpa foto</button>' +
+      '<span class="small muted" id="ekspor-cadangan-status"></span>' +
+      '</div></div>';
+
     root.innerHTML = html;
 
     root.querySelectorAll('[data-tab]').forEach(function (btn) {
@@ -4825,6 +4837,32 @@ var EkskulPages = (function () {
         pagePengaturan(root);
       });
     });
+
+    function jalanEkspor(tombol, denganBerkas) {
+      if (typeof Backup === 'undefined' || !Backup || !Backup.eksporLokal) {
+        Utils.toast('Modul cadangan tidak tersedia.', 'danger');
+        return;
+      }
+      tombol.disabled = true;
+      var st = root.querySelector('#ekspor-cadangan-status');
+      if (st) st.textContent = 'Menyiapkan cadangan...';
+      Backup.eksporLokal({ denganBerkas: denganBerkas }).then(function (hasil) {
+        tombol.disabled = false;
+        var total = hasil.ringkasan.reduce(function (n, r) { return n + r.jumlah; }, 0);
+        var pesan = 'Cadangan diunduh: ' + hasil.nama + ' (' + hasil.ringkasan.length +
+          ' jenis data, ' + total + ' record' + (denganBerkas ? '' : ', tanpa foto') + ').';
+        if (st) st.textContent = pesan;
+        Utils.toast(pesan, 'success');
+      }, function (err) {
+        tombol.disabled = false;
+        if (st) st.textContent = '';
+        Utils.toast(err && err.message ? err.message : 'Ekspor cadangan gagal.', 'danger');
+      });
+    }
+    var tombolEkspor = root.querySelector('#ekspor-cadangan');
+    if (tombolEkspor) tombolEkspor.addEventListener('click', function () { jalanEkspor(tombolEkspor, true); });
+    var tombolEksporRingan = root.querySelector('#ekspor-cadangan-ringan');
+    if (tombolEksporRingan) tombolEksporRingan.addEventListener('click', function () { jalanEkspor(tombolEksporRingan, false); });
 
     if (tab === 'role') {
       var rt2 = state.pengaturanRoleTab;

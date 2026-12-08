@@ -135,6 +135,63 @@ var PagesAuth = (function () {
     bindPasswordToggles();
     bindBackButtons();
 
+    var panelAtur = document.getElementById('atur-sandi-panel');
+    var formAtur = document.getElementById('atur-sandi-form');
+    var targetAtur = null; // { userId, username }
+
+    function tampilkanAturSandi(info) {
+      targetAtur = { userId: info.userId, username: info.username };
+      var akun = document.getElementById('atur-sandi-akun');
+      if (akun) akun.textContent = info.username || info.nama || '-';
+      form.hidden = true;
+      if (panelAtur) panelAtur.hidden = false;
+      var f = document.getElementById('f-sandi-baru');
+      if (f) f.focus();
+    }
+
+    function sembunyikanAturSandi() {
+      targetAtur = null;
+      if (panelAtur) panelAtur.hidden = true;
+      form.hidden = false;
+      if (formAtur) formAtur.reset();
+    }
+
+    var batalAtur = document.getElementById('atur-sandi-batal');
+    if (batalAtur) batalAtur.addEventListener('click', sembunyikanAturSandi);
+
+    if (formAtur) {
+      UI.bindSubmit(formAtur, function () {
+        Utils.clearErrors(formAtur);
+        var d = Utils.formData(formAtur);
+        var errors = {};
+        if (!d.sandi_baru) errors.sandi_baru = 'Kata sandi baru wajib diisi.';
+        else if (String(d.sandi_baru).length < 6) errors.sandi_baru = 'Kata sandi minimal 6 karakter.';
+        if (!d.sandi_ulang) errors.sandi_ulang = 'Ulangi kata sandi baru.';
+        else if (d.sandi_baru !== d.sandi_ulang) errors.sandi_ulang = 'Kata sandi tidak sama.';
+        if (Object.keys(errors).length) {
+          Utils.showErrors(formAtur, errors);
+          Utils.toast('Periksa kembali isian yang ditandai.', 'danger');
+          return;
+        }
+        if (!targetAtur) {
+          Utils.toast('Sesi pengaturan kata sandi sudah berakhir. Silakan masuk kembali.', 'danger');
+          sembunyikanAturSandi();
+          return;
+        }
+        var btn = UI.submitButton(formAtur);
+        if (btn) btn.textContent = 'Menyimpan...';
+        return Auth.aturSandiAwal(targetAtur.userId, d.sandi_baru).then(function () {
+          return Auth.login(targetAtur.username, d.sandi_baru);
+        }).then(function (user) {
+          Utils.toast('Kata sandi tersimpan. Selamat datang, ' + user.nama + '!', 'success');
+          window.location.replace(redirectForRole());
+        }).catch(function (err) {
+          Utils.toast(err.message, 'danger');
+          if (btn) btn.textContent = 'Simpan Kata Sandi';
+        });
+      });
+    }
+
     UI.bindSubmit(form, function () {
       Utils.clearErrors(form);
       var data = Utils.formData(form);
@@ -150,8 +207,14 @@ var PagesAuth = (function () {
       var btn = UI.submitButton(form);
       if (btn) btn.textContent = 'Memproses...';
 
-      return Auth.login(data.username, data.password).then(function (user) {
-        Utils.toast('Selamat datang, ' + user.nama + '!', 'success');
+      return Auth.login(data.username, data.password).then(function (hasil) {
+        if (hasil && hasil.perluAturSandi) {
+          if (btn) btn.textContent = 'Masuk';
+          tampilkanAturSandi(hasil);
+          Utils.toast('Akun ini belum memiliki kata sandi. Silakan buat kata sandi baru.', 'info');
+          return;
+        }
+        Utils.toast('Selamat datang, ' + hasil.nama + '!', 'success');
         window.location.replace(redirectForRole());
       }).catch(function (err) {
         Utils.toast(err.message, 'danger');

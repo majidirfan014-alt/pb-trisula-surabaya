@@ -49,6 +49,8 @@
   (function () {
     var hasil = [];
     var galat = [];
+    // Kata sandi uji dibangkitkan saat runtime (tidak pernah ditulis di kode).
+    var SANDI_UJI = 'uji' + Math.random().toString(36).slice(2, 10);
     window.onerror = function (m, s, b) { galat.push('onerror: ' + m + ' @' + b); };
     var errAsli = console.error.bind(console);
     console.error = function () {
@@ -161,7 +163,7 @@
       modal.querySelector('#ch-nama').value = 'Pelatih Uji';
       modal.querySelector('#ch-kontak').value = '0812-9999-0000';
       modal.querySelector('#ch-username').value = 'uji.pelatih';
-      modal.querySelector('#ch-password').value = 'rahasia123';
+      modal.querySelector('#ch-password').value = SANDI_UJI;
       var sekolahBox = modal.querySelectorAll('[data-ch-sekolah]');
       klik(sekolahBox[0]);
       klik(modal.querySelector('#ch-simpan'));
@@ -175,14 +177,14 @@
       var sekolahAktif = EkskulData.sekolahAktif();
       await EkskulData.daftarGuru({
         nama: 'Guru Uji', no_hp: '0813-0000-0000', sekolah_id: sekolahAktif[0].id,
-        username: 'uji.guru', password: 'rahasia123'
+        username: 'uji.guru', password: SANDI_UJI
       });
       var guruUji = EkskulStore.findOne('teachers', function (t) { return t.username === 'uji.guru'; });
       assert('Pendaftaran guru mandiri berstatus Menunggu Persetujuan',
         !!guruUji && guruUji.status === 'menunggu' && guruUji.sekolah_id === sekolahAktif[0].id);
       var ditolak = null;
       try {
-        await EkskulAuth.login('uji.guru', 'rahasia123');
+        await EkskulAuth.login('uji.guru', SANDI_UJI);
       } catch (e) {
         ditolak = e.message || '';
       }
@@ -920,7 +922,7 @@
         opsiGuru.indexOf('Harapan') !== -1, opsiGuru);
       document.getElementById('gr-nama').value = 'Guru Ditambah';
       document.getElementById('gr-username').value = 'uji.guru.tambah';
-      document.getElementById('gr-password').value = 'rahasia123';
+      document.getElementById('gr-password').value = SANDI_UJI;
       isiNilai(document.getElementById('gr-sekolah'), EkskulStore.find('coaches', sesi.userId).sekolah_ids[0]);
       klik(document.getElementById('gr-simpan'));
       await tunda(200);
@@ -929,7 +931,7 @@
       var idSekolahTautan = EkskulStore.find('coaches', sesi.userId).sekolah_ids[0];
       await EkskulData.daftarGuru({
         nama: 'Guru Menunggu', sekolah_id: idSekolahTautan,
-        username: 'uji.guru.tunggu', password: 'rahasia123'
+        username: 'uji.guru.tunggu', password: SANDI_UJI
       });
       await bukaHalaman('#/pengelola-user');
       klik(document.querySelector('[data-ptab="guru"]'));
@@ -1217,11 +1219,9 @@
       var akunPelatih = EkskulStore.findOne('coaches', function (c) {
         return c.username === 'galohganteng';
       });
-      assert('Akun Pelatih "galohganteng" tersedia, sandi tersimpan sebagai hash (bukan teks)',
-        !!akunPelatih && akunPelatih.status === 'aktif' && !!akunPelatih.password_hash &&
-        akunPelatih.password_hash.indexOf('galohganteng123') === -1 &&
-        (akunPelatih.password_hash || '').length === 64,
-        akunPelatih ? 'hash=' + akunPelatih.password_hash.slice(0, 12) + '...' : 'tidak ada');
+      assert('Akun Pelatih "galohganteng" tersedia TANPA kata sandi bawaan (tidak ada kredensial di kode)',
+        !!akunPelatih && akunPelatih.status === 'aktif' && !akunPelatih.password_hash,
+        akunPelatih ? 'hash=' + String(akunPelatih.password_hash || '(kosong)') : 'tidak ada');
       assert('Data kosong: parameter & kategori master tetap ada',
         EkskulData.parameters(null, true).length === 10 && EkskulData.categories().length >= 5);
       var halaman = ['beranda', 'pengguna', 'pengaturan', 'penilaian', 'riwayat-penilaian', 'absensi', 'jurnal', 'pertandingan', 'pengelola-user', 'profil'];
@@ -1236,12 +1236,33 @@
       assert('Data kosong: superadmin tetap bisa membuat data baru (form Tambah tersedia)',
         !!document.querySelector('#page-content'));
 
-      // Login dengan akun pelatih yang dibuat migrasi.
+      // Login sebelum kata sandi disetel harus ditolak (tidak ada sandi bawaan).
+      var ditolakKosong = null;
+      try {
+        await EkskulAuth.login('galohganteng', SANDI_UJI);
+      } catch (e) {
+        ditolakKosong = e.message || '';
+      }
+      assert('Login Pelatih "galohganteng" ditolak sebelum kata sandi disetel',
+        !!ditolakKosong && ditolakKosong.indexOf('belum memiliki kata sandi') !== -1, ditolakKosong);
+
+      // Superadmin menyetel kata sandi acak (dibangkitkan runtime), lalu login.
+      var saltUji = EkskulHash.makeSalt();
+      var hashUji = await EkskulHash.hash(SANDI_UJI, saltUji);
+      var daftarPelatih = EkskulStore.all('coaches').map(function (c) {
+        if (c && akunPelatih && c.id === akunPelatih.id) {
+          c.password_hash = hashUji;
+          c.password_salt = saltUji;
+          c.sandi_belum_diatur = false;
+        }
+        return c;
+      });
+      localStorage.setItem('ekskul_coaches', JSON.stringify(daftarPelatih));
       var sesiBaru = null;
       try {
-        sesiBaru = await EkskulAuth.login('galohganteng', 'galohganteng123');
+        sesiBaru = await EkskulAuth.login('galohganteng', SANDI_UJI);
       } catch (e) {}
-      assert('Login Pelatih "galohganteng" berhasil (role pelatih)',
+      assert('Login Pelatih "galohganteng" berhasil setelah kata sandi disetel (role pelatih)',
         !!sesiBaru && sesiBaru.role === 'pelatih', sesiBaru ? sesiBaru.role : 'gagal');
     }
 

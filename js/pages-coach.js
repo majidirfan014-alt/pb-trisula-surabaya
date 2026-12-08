@@ -3087,6 +3087,16 @@ var PagesCoach = (function () {
       (typeof Cloud !== 'undefined' && Cloud && Cloud.siap && Cloud.siap() ? 'Cloud tersambung.' : 'Cloud belum tersambung.') +
       '</span>' +
       '</div></div>' +
+      '<div class="card mt-2">' +
+      '<div class="card-title">' + UI.icon('save', 20) + 'Cadangan Data Lokal</div>' +
+      '<p class="muted small">Unduh seluruh data yang tersimpan di browser ini (localStorage + IndexedDB: atlet, kehadiran, ' +
+      'logbook, tes fisik, keuangan, jadwal, pengaturan landing page, foto, dan dokumen) menjadi <b>satu berkas JSON</b>. ' +
+      'Gunakan sebelum berpindah perangkat atau membersihkan data. Tidak ada data yang dihapus oleh tombol ini.</p>' +
+      '<div class="flex gap-1 flex-wrap items-center">' +
+      '<button type="button" class="btn" data-ekspor-cadangan>' + UI.icon('save', 20) + ' Ekspor Cadangan (JSON)</button>' +
+      '<button type="button" class="btn btn-secondary" data-ekspor-cadangan-ringan>Ekspor tanpa foto/dokumen</button>' +
+      '<span class="small muted" id="ekspor-status"></span>' +
+      '</div></div>' +
       '</div>';
 
     var page = root.querySelector('.page');
@@ -3174,6 +3184,30 @@ var PagesCoach = (function () {
     Picker.kelolaLokasi(page.querySelector('#kelola-lokasi'));
 
     page.addEventListener('click', function (e) {
+      var ekspor = e.target.closest('[data-ekspor-cadangan],[data-ekspor-cadangan-ringan]');
+      if (ekspor) {
+        if (typeof Backup === 'undefined' || !Backup || !Backup.eksporLokal) {
+          Utils.toast('Modul cadangan tidak tersedia.', 'danger');
+          return;
+        }
+        var ringan = ekspor.hasAttribute('data-ekspor-cadangan-ringan');
+        ekspor.disabled = true;
+        var st = page.querySelector('#ekspor-status');
+        if (st) st.textContent = 'Menyiapkan cadangan...';
+        Backup.eksporLokal({ denganBerkas: !ringan }).then(function (hasil) {
+          ekspor.disabled = false;
+          var total = hasil.ringkasan.reduce(function (n, r) { return n + r.jumlah; }, 0);
+          var pesan = 'Cadangan diunduh: ' + hasil.nama + ' (' + hasil.ringkasan.length +
+            ' jenis data, ' + total + ' record' + (ringan ? ', tanpa foto/dokumen' : '') + ').';
+          if (st) st.textContent = pesan;
+          Utils.toast(pesan, 'success');
+        }, function (err) {
+          ekspor.disabled = false;
+          if (st) st.textContent = '';
+          Utils.toast(err && err.message ? err.message : 'Ekspor cadangan gagal.', 'danger');
+        });
+        return;
+      }
       var migrasi = e.target.closest('[data-migrasi-foto]');
       if (migrasi) {
         if (typeof Cloud === 'undefined' || !Cloud || !Cloud.migrasiFotoLama) {

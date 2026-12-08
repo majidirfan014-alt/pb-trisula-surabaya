@@ -389,7 +389,9 @@ var EkskulStore = (function () {
   }
 
   // Migrasi sekali jalan: membuat akun Pelatih Ekskul "galohganteng" bila
-  // belum ada. Kata sandi disimpan sebagai hash (tidak pernah teks polos).
+  // belum ada. Akun dibuat TANPA kata sandi (tidak ada hash/teks sandi bawaan
+  // di kode/repository) sehingga tidak ada kredensial yang bisa dipakai orang
+  // lain. Superadmin menyetel kata sandinya lewat menu Pengelola User.
   // Idempoten; bila akun dihapus manual, flag mencegah pembuatan ulang.
   function migrasiAkunPelatih() {
     try {
@@ -405,8 +407,9 @@ var EkskulStore = (function () {
           kontak: '',
           sekolah_ids: [],
           username: 'galohganteng',
-          password_hash: 'bdeec0dbb541997ad4d03c0deeccd3161faf729b3c31c6ccfc82b33573c9b6e9',
-          password_salt: 'd28945a6b50d1a75ec7e3ac60bac8c45',
+          password_hash: '',
+          password_salt: '',
+          sandi_belum_diatur: true,
           status: 'aktif',
           dibuat_pada: new Date().toISOString()
         });
