@@ -1,0 +1,3 @@
+{
+  "installCommand": "node tools/generate-env.js"
+}
