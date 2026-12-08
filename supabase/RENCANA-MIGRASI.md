@@ -1,7 +1,20 @@
 # Rencana Migrasi Data ke Supabase — PB Trisula Surabaya
 
-Status: **MENUNGGU KONFIRMASI**. Belum ada perubahan skema/autentikasi yang diterapkan
-ke proyek Supabase. Berkas ini hanya rencana.
+Status: **DISETUJUI - menunggu Anda menjalankan berkas SQL** di Supabase.
+Skema, RLS, Storage, dan pemetaan Auth sudah ditulis lengkap di
+`supabase/migrations/`. Belum ada perubahan yang diterapkan ke proyek
+Supabase; menjalankan SQL harus dilakukan Anda lewat panel Supabase.
+
+Keputusan yang sudah dikonfirmasi:
+1. Autentikasi: **Supabase Auth + "atur kata sandi baru sekali"**.
+2. Kata sandi Superadmin: **disetel lewat panel Supabase**.
+3. Akun `superadmin` & `galohganteng`: **wajib reset** (sandi lamanya pernah
+   tertulis di kode sehingga dianggap bocor).
+4. Data lama (184 baris `dokumen`): **dipindahkan apa adanya**.
+5. Bagian belum aman: **ikuti rekomendasi** (verifikasi hash lewat RPC
+   `security definer`, `anon` tidak pernah bisa membaca hash).
+6. Substitusi variabel lingkungan Vercel: **ya** (sudah dibuat -
+   `tools/generate-env.js` + `vercel.json`).
 
 Tanggal: 2026-12-08
 

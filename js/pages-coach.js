@@ -3088,15 +3088,23 @@ var PagesCoach = (function () {
       '</span>' +
       '</div></div>' +
       '<div class="card mt-2">' +
-      '<div class="card-title">' + UI.icon('save', 20) + 'Cadangan Data Lokal</div>' +
-      '<p class="muted small">Unduh seluruh data yang tersimpan di browser ini (localStorage + IndexedDB: atlet, kehadiran, ' +
-      'logbook, tes fisik, keuangan, jadwal, pengaturan landing page, foto, dan dokumen) menjadi <b>satu berkas JSON</b>. ' +
-      'Gunakan sebelum berpindah perangkat atau membersihkan data. Tidak ada data yang dihapus oleh tombol ini.</p>' +
+      '<div class="card-title">' + UI.icon('save', 20) + 'Cadangan & Pemindahan Data</div>' +
+      '<p class="muted small"><b>Ekspor</b> mengunduh seluruh data browser ini (localStorage + IndexedDB: atlet, kehadiran, ' +
+      'logbook, tes fisik, keuangan, jadwal, pengaturan landing page, foto, dan dokumen) menjadi satu berkas JSON. ' +
+      '<b>Impor</b> memindahkan data lokal (atau berkas JSON dari laptop lain) ke Supabase agar tampil di semua perangkat.</p>' +
       '<div class="flex gap-1 flex-wrap items-center">' +
       '<button type="button" class="btn" data-ekspor-cadangan>' + UI.icon('save', 20) + ' Ekspor Cadangan (JSON)</button>' +
       '<button type="button" class="btn btn-secondary" data-ekspor-cadangan-ringan>Ekspor tanpa foto/dokumen</button>' +
-      '<span class="small muted" id="ekspor-status"></span>' +
-      '</div></div>' +
+      '</div>' +
+      '<div class="flex gap-1 flex-wrap items-center mt-2">' +
+      '<button type="button" class="btn btn-secondary" data-impor-lokal>' + UI.icon('refresh', 20) + ' Impor Data Lokal ke Supabase</button>' +
+      '<button type="button" class="btn btn-secondary" data-impor-json>Impor dari Berkas JSON</button>' +
+      '<button type="button" class="btn btn-danger" data-bersihkan-lokal>Bersihkan data lokal</button>' +
+      '<input type="file" id="impor-berkas" accept="application/json,.json" hidden>' +
+      '</div>' +
+      '<div class="small muted mt-1" id="ekspor-status"></div>' +
+      '<pre class="small muted" id="impor-laporan" style="white-space:pre-wrap;display:none"></pre>' +
+      '</div>' +
       '</div>';
 
     var page = root.querySelector('.page');
@@ -3184,6 +3192,78 @@ var PagesCoach = (function () {
     Picker.kelolaLokasi(page.querySelector('#kelola-lokasi'));
 
     page.addEventListener('click', function (e) {
+      var impor = e.target.closest('[data-impor-lokal],[data-impor-json]');
+      if (impor) {
+        if (typeof Impor === 'undefined' || !Impor) {
+          Utils.toast('Modul impor tidak tersedia.', 'danger');
+          return;
+        }
+        var viaJson = impor.hasAttribute('data-impor-json');
+        var kotak = page.querySelector('#impor-laporan');
+        function tampilkanLaporan(h) {
+          if (kotak) {
+            kotak.style.display = 'block';
+            kotak.textContent = (typeof Impor.laporanTeks === 'function') ? Impor.laporanTeks(h) : JSON.stringify(h, null, 1);
+          }
+          Impor.tandaiSudahDiimpor();
+          Utils.toast('Impor selesai: ' + h.total.berhasil + ' berhasil, ' + h.total.dilewati +
+            ' dilewati, ' + h.total.bentrok + ' bentrok.', h.total.galat ? 'danger' : 'success');
+        }
+        function jalankanDengan(data) {
+          impor.disabled = true;
+          if (kotak) { kotak.style.display = 'block'; kotak.textContent = 'Mengimpor...'; }
+          return Impor.jalankan(data, function (jenis, hasil) {
+            if (kotak) kotak.textContent = 'Mengimpor ' + jenis + '... (' + hasil.berhasil + ' berhasil)';
+          }).then(function (h) {
+            impor.disabled = false;
+            tampilkanLaporan(h);
+          }, function (err) {
+            impor.disabled = false;
+            if (kotak) kotak.textContent = '';
+            Utils.toast(err && err.message ? err.message : 'Impor gagal.', 'danger');
+          });
+        }
+        if (viaJson) {
+          var input = page.querySelector('#impor-berkas');
+          if (!input) return;
+          input.onchange = function () {
+            var f = input.files && input.files[0];
+            if (!f) return;
+            Impor.dariBerkas(f).then(function (h) {
+              tampilkanLaporan(h);
+              input.value = '';
+            }, function (err) {
+              input.value = '';
+              Utils.toast(err && err.message ? err.message : 'Berkas tidak bisa dibaca.', 'danger');
+            });
+          };
+          input.click();
+          return;
+        }
+        UI.confirmDialog(
+          'Impor SELURUH data lokal browser ini ke Supabase? Data yang sudah ada dan lebih baru tidak akan ditimpa. ' +
+          'Jalankan di SETIAP laptop yang pernah dipakai mengisi data.',
+          'Konfirmasi Impor Data Lokal'
+        ).then(function (ok) {
+          if (!ok) return;
+          jalankanDengan(null);
+        });
+        return;
+      }
+      if (e.target.closest('[data-bersihkan-lokal]')) {
+        UI.confirmDialog(
+          'Hapus SEMUA data bisnis di browser ini (localStorage)? Data tidak bisa dikembalikan. ' +
+          'Pastikan Anda sudah menjalankan "Impor Data Lokal ke Supabase" dan datanya sudah tampil di perangkat lain.',
+          'Konfirmasi Bersihkan Data Lokal'
+        ).then(function (ok) {
+          if (!ok) return;
+          if (typeof Impor === 'undefined' || !Impor || !Impor.bersihkanLokal) return;
+          var h = Impor.bersihkanLokal();
+          Utils.toast('Data lokal dibersihkan (' + h.jumlah + ' kunci dihapus).', 'success');
+          if (typeof App !== 'undefined' && App && App.render) App.render();
+        });
+        return;
+      }
       var ekspor = e.target.closest('[data-ekspor-cadangan],[data-ekspor-cadangan-ringan]');
       if (ekspor) {
         if (typeof Backup === 'undefined' || !Backup || !Backup.eksporLokal) {

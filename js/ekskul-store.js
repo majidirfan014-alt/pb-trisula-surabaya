@@ -347,6 +347,23 @@ var EkskulStore = (function () {
     return true;
   }
 
+  // Gabungkan data dari cloud dengan data lokal: baris cloud lebih baru,
+  // data lokal yang belum ada di cloud TIDAK dibuang (mencegah data hilang
+  // saat sinkron). Dipakai mesin sinkronisasi Supabase.
+  function muatDariLuar(collection, items) {
+    var datang = Array.isArray(items) ? items : [];
+    var lokal = read(collection);
+    var ada = {};
+    datang.forEach(function (it) {
+      if (it && it.id) ada[it.id] = true;
+    });
+    var gabung = datang.slice();
+    lokal.forEach(function (it) {
+      if (it && it.id && !ada[it.id]) gabung.push(it);
+    });
+    return rawWrite(collection, gabung);
+  }
+
   // Migrasi aman data lama (idempoten, tidak menghapus apa pun):
   // akun guru/pelatih lama diberi status 'aktif' bila belum punya,
   // dan record pengaturan (grade + hak akses) dibuat bila belum ada.
@@ -447,6 +464,7 @@ var EkskulStore = (function () {
     remove: remove,
     removeWhere: removeWhere,
     subscribe: subscribe,
+    muatDariLuar: muatDariLuar,
     nextSiswaId: nextSiswaId,
     init: init,
     canWrite: canWrite

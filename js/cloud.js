@@ -17,11 +17,20 @@
    ====================================================================== */
 var Cloud = (function () {
 
+  // Konfigurasi: diprioritaskan dari js/env.js (diisi saat build dari
+  // variabel lingkungan Vercel), lalu memakai nilai bawaan di bawah.
+  // Keduanya kunci PUBLIK - service_role key tidak pernah ada di klien.
   var KONFIG = {
     url: 'https://ezhdjhusesuwnngurouj.supabase.co', // Project URL Supabase
     anonKey: 'sb_publishable_y4stesbeGz8o-npBQG5epA_EgYYMcod', // publishable key (aman untuk browser)
     bucket: 'foto'        // bucket Storage publik untuk foto/berkas
   };
+  try {
+    if (typeof window !== 'undefined' && window.SUPABASE_CONFIG) {
+      if (window.SUPABASE_CONFIG.url) KONFIG.url = window.SUPABASE_CONFIG.url;
+      if (window.SUPABASE_CONFIG.anonKey) KONFIG.anonKey = window.SUPABASE_CONFIG.anonKey;
+    }
+  } catch (e) {}
 
   var MAKS_FOTO = 2 * 1024 * 1024;
   var MAKS_LISENSI = 2 * 1024 * 1024;
@@ -520,7 +529,27 @@ var Cloud = (function () {
   }
 
   /* ---------- sinkronisasi koleksi antar perangkat ---------- */
-  var KOLEKSI_SINKRON = ['users', 'athletes', 'matches', 'logbook_entries', 'jadwal_sesi', 'lokasi_latihan'];
+  // SEMUA koleksi data bisnis ikut tersinkron (PB Trisula + Ekstrakurikuler)
+  // lewat satu lapisan akses data (js/data-api.js). Daftar dihitung saat
+  // pertama dipakai supaya modul bisa dimuat dalam urutan apa pun.
+  var _daftarKoleksi = null;
+  function koleksiSemua() {
+    if (_daftarKoleksi) return _daftarKoleksi;
+    if (typeof DataAPI !== 'undefined' && DataAPI && DataAPI.daftarCloud) {
+      _daftarKoleksi = DataAPI.daftarCloud();
+    } else {
+      _daftarKoleksi = ['users', 'athletes', 'matches', 'logbook_entries', 'jadwal_sesi', 'lokasi_latihan'];
+    }
+    return _daftarKoleksi;
+  }
+
+  // Baca satu koleksi dari penyimpanan lokal lewat lapisan akses data.
+  function bacaKoleksi(nama) {
+    if (typeof DataAPI !== 'undefined' && DataAPI && DataAPI.baca) {
+      return DataAPI.baca(nama);
+    }
+    return (typeof Store !== 'undefined' && Store) ? Store.all(nama) : [];
+  }
   // Push ditahan sampai pull awal selesai agar penggabungan data cloud+lokal
   // tidak pernah menghapus dokumen cloud yang belum sempat dimuat.
   var pullSelesai = false;
@@ -536,16 +565,18 @@ var Cloud = (function () {
         // Koleksi cloud masih kosong: unggah data lokal sekali agar sinkron
         // lintas perangkat langsung berfungsi (bukan menunggu perubahan).
         try {
-          var lokalAwal = (typeof Store !== 'undefined' && Store) ? Store.all(nama) : [];
+          var lokalAwal = bacaKoleksi(nama);
           if (lokalAwal.length) koleksiTulis(nama, lokalAwal);
         } catch (e) {}
         selesaiSatu();
         return;
       }
-      // Tulis lewat Store agar pendengar (tabel dashboard, dst.) ikut
-      // diperbarui — bukan localStorage polos.
+      // Tulis lewat lapisan akses data agar pendengar (tabel dashboard,
+      // modul ekskul, dst.) ikut diperbarui - bukan localStorage polos.
       try {
-        if (typeof Store !== 'undefined' && Store && typeof Store.muatDariLuar === 'function') {
+        if (typeof DataAPI !== 'undefined' && DataAPI && DataAPI.tulisLokal) {
+          DataAPI.tulisLokal(nama, rows);
+        } else if (typeof Store !== 'undefined' && Store && typeof Store.muatDariLuar === 'function') {
           Store.muatDariLuar(nama, rows);
         } else {
           localStorage.setItem(CONFIG.PREFIX + nama, JSON.stringify(rows));
@@ -586,9 +617,12 @@ var Cloud = (function () {
       } catch (e) {}
     }
     pullSelesai = true;
+    if (typeof DataAPI !== 'undefined' && DataAPI && DataAPI.setStatus) {
+      DataAPI.setStatus(status === 'siap' ? 'online' : 'gagal', galatMuat || '');
+    }
     Object.keys(pushTertunda).forEach(function (n) {
       delete pushTertunda[n];
-      try { koleksiTulis(n, Store.all(n)); } catch (e) {}
+      try { koleksiTulis(n, bacaKoleksi(n)); } catch (e) {}
     });
   }
 
@@ -623,8 +657,8 @@ var Cloud = (function () {
   var sisaPull = 0;
 
   function muatDariCloud() {
-    sisaPull = KOLEKSI_SINKRON.length;
-    KOLEKSI_SINKRON.forEach(function (nama) {
+    sisaPull = koleksiSemua().length;
+    koleksiSemua().forEach(function (nama) {
       muatSatuKoleksi(nama);
     });
     muatLanding();
@@ -632,14 +666,19 @@ var Cloud = (function () {
 
   function mulaiSinkron() {
     muatDariCloud();
-    KOLEKSI_SINKRON.forEach(function (nama) {
-      Store.subscribe(nama, debounce(function () {
+    koleksiSemua().forEach(function (nama) {
+      var e = (typeof DataAPI !== 'undefined' && DataAPI && DataAPI.entitas) ? DataAPI.entitas(nama) : null;
+      var toko = (e && e.sumber === 'eks' && typeof EkskulStore !== 'undefined' && EkskulStore)
+        ? EkskulStore
+        : (typeof Store !== 'undefined' ? Store : null);
+      if (!toko || !toko.subscribe) return;
+      toko.subscribe(e ? e.nama : nama, debounce(function () {
         if (!pullSelesai) {
           // Tahan push sampai pull awal selesai (anti-hapus data cloud).
           pushTertunda[nama] = true;
           return;
         }
-        koleksiTulis(nama, Store.all(nama));
+        koleksiTulis(nama, bacaKoleksi(nama));
       }, 900));
     });
     if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.subscribe) {
@@ -712,6 +751,120 @@ var Cloud = (function () {
     });
   }
 
+  /* ---------- gabung koleksi (untuk impor) ----------------------------
+     Sama dengan koleksiTulis tetapi TIDAK PERNAH menghapus baris cloud
+     yang tidak ada di daftar. Dipakai alat impor Tahap 2 supaya data
+     yang sudah ada di Supabase tidak hilang. */
+  function koleksiGabung(nama, items) {
+    if (!items) return Promise.resolve(false);
+    return muatSdk().then(function (ok) {
+      if (!ok) return false;
+      var daftar = (Array.isArray(items) ? items : [items]).filter(Boolean);
+      if (!daftar.length) return true;
+      return barisSimpan(nama, daftar.map(function (it) {
+        var id = String(it.id || 'config');
+        var salin = {};
+        for (var k in it) {
+          if (Object.prototype.hasOwnProperty.call(it, k)) salin[k] = it[k];
+        }
+        salin.id = id;
+        return { id: id, data: bersih(salin) };
+      })).then(function () {
+        return true;
+      }, function () {
+        return false;
+      });
+    });
+  }
+
+  /* ---------- berkas privat (dokumen pribadi) ---------------------------
+     KK, akte, ijazah, sertifikat, lisensi, foto profil, bukti bayar, foto
+     jurnal -> bucket PRIVAT 'dokumen-privat'. Tidak ada URL publik; yang
+     dikembalikan adalah path objek, dan untuk menampilkannya dipanggil
+     signedUrl() yang berlaku beberapa menit saja. */
+  var BUCKET_PRIVAT = 'dokumen-privat';
+
+  function unggahPrivat(file, meta, folder) {
+    if (!file) return Promise.reject(galat('validasi', 'Tidak ada berkas yang dikirim.'));
+    return muatSdk().then(function (ok) {
+      if (!ok) {
+        throw galat('sdk', 'Layanan cloud tidak tersedia: ' + (galatMuat || 'konfigurasi Supabase belum diisi.'), JSON.stringify(diagnosa()));
+      }
+      var aman = String((meta && meta.nama) || file.name || 'berkas').replace(/[^\w.\-]+/g, '-').slice(-60);
+      var namaFile = Date.now().toString(36) + '-' + aman;
+      var path = String(folder || 'berkas').replace(/^\/+|\/+$/g, '') + '/' + namaFile;
+      return fetch(dasar() + '/storage/v1/object/' + encodeURIComponent(BUCKET_PRIVAT) + '/' + path, {
+        method: 'POST',
+        headers: {
+          'apikey': KONFIG.anonKey || '',
+          'Authorization': 'Bearer ' + (KONFIG.anonKey || ''),
+          'Content-Type': file.type || (meta && meta.tipe) || 'application/octet-stream',
+          'x-upsert': 'true'
+        },
+        body: file
+      }).then(function (res) {
+        if (!res.ok) {
+          throw galat('storage/' + res.status,
+            res.status === 404
+              ? 'Bucket "' + BUCKET_PRIVAT + '" belum ada di Supabase Storage - jalankan berkas migrasi SQL terlebih dahulu.'
+              : 'Gagal unggah dokumen (HTTP ' + res.status + ').',
+            res.statusText || '');
+        }
+        return {
+          path: path,
+          bucket: BUCKET_PRIVAT,
+          nama: (meta && meta.nama) || file.name || namaFile,
+          tipe: (meta && meta.tipe) || file.type || '',
+          ukuran: (meta && meta.ukuran) || file.size || 0
+        };
+      });
+    });
+  }
+
+  // Signed URL berlaku singkat untuk membuka berkas privat.
+  function signedUrl(path, detik) {
+    if (!path) return Promise.resolve('');
+    return muatSdk().then(function (ok) {
+      if (!ok) return '';
+      return fetch(dasar() + '/storage/v1/object/sign/' + encodeURIComponent(BUCKET_PRIVAT) +
+        '/' + String(path).replace(/^\/+/, ''), {
+        method: 'POST',
+        headers: {
+          'apikey': KONFIG.anonKey || '',
+          'Authorization': 'Bearer ' + (KONFIG.anonKey || ''),
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ expiresIn: Math.max(60, Math.min(3600, detik || 300)) })
+      }).then(function (res) {
+        if (!res.ok) return '';
+        return res.json().then(function (j) {
+          var u = j && (j.signedURL || j.signedUrl || j.url);
+          return u ? (dasar() + '/storage/v1' + (String(u).indexOf('/') === 0 ? u : '/' + u)) : '';
+        });
+      }).catch(function () { return ''; });
+    });
+  }
+
+  // Muat ulang seluruh data dari Supabase (dipakai tombol "Coba lagi").
+  function muatUlang() {
+    pullSelesai = false;
+    sisaPull = 0;
+    return new Promise(function (resolve) {
+      try {
+        muatDariCloud();
+      } catch (e) {}
+      // Beri waktu pull selesai; sederhana namun cukup untuk tombol coba lagi.
+      var cek = 0;
+      var timer = setInterval(function () {
+        cek++;
+        if (pullSelesai || cek > 40) {
+          clearInterval(timer);
+          resolve(status === 'siap');
+        }
+      }, 250);
+    });
+  }
+
   return {
     KONFIG: KONFIG,
     init: init,
@@ -719,6 +872,9 @@ var Cloud = (function () {
     status: function () { return status; },
     diagnosa: diagnosa,
     unggahPublik: unggahPublik,
+    unggahPrivat: unggahPrivat,
+    signedUrl: signedUrl,
+    muatUlang: muatUlang,
     fotoDbSimpan: fotoDbSimpan,
     fotoDbSemua: fotoDbSemua,
     fotoDbHapus: fotoDbHapus,
@@ -733,6 +889,7 @@ var Cloud = (function () {
     hapusFile: hapusFile,
     koleksiMuat: koleksiMuat,
     koleksiTulis: koleksiTulis,
+    koleksiGabung: koleksiGabung,
     mulaiSinkron: mulaiSinkron,
     migrasiFotoLama: migrasiFotoLama
   };

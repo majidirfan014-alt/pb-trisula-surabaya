@@ -4810,17 +4810,25 @@ var EkskulPages = (function () {
         '</div>';
     }
 
-    // Cadangan data lokal browser (localStorage + IndexedDB) ke satu JSON.
+    // Cadangan & pemindahan data lokal browser (localStorage + IndexedDB).
     html += '<div class="card mt-2">' +
-      '<div class="card-title">' + UI.icon('save', 22) + 'Cadangan Data Lokal</div>' +
-      '<p class="hint-kecil">Unduh seluruh data yang tersimpan di browser ini (sekolah, guru, pelatih, siswa, penilaian, ' +
-      'absensi, jurnal, pertandingan, pengaturan role & grade, foto jurnal) menjadi <b>satu berkas JSON</b>. ' +
-      'Gunakan sebelum berpindah perangkat. Tidak ada data yang dihapus oleh tombol ini.</p>' +
+      '<div class="card-title">' + UI.icon('save', 22) + 'Cadangan & Pemindahan Data</div>' +
+      '<p class="hint-kecil"><b>Ekspor</b> mengunduh seluruh data browser ini (sekolah, guru, pelatih, siswa, penilaian, ' +
+      'absensi, jurnal, pertandingan, pengaturan role & grade, foto jurnal) menjadi satu berkas JSON. ' +
+      '<b>Impor</b> memindahkan data lokal (atau berkas JSON dari laptop lain) ke Supabase agar tampil di semua perangkat.</p>' +
       '<div class="flex gap-1 flex-wrap items-center">' +
       '<button type="button" class="btn" id="ekspor-cadangan">' + UI.icon('save', 18) + ' Ekspor Cadangan (JSON)</button>' +
       '<button type="button" class="btn btn-secondary" id="ekspor-cadangan-ringan">Ekspor tanpa foto</button>' +
-      '<span class="small muted" id="ekspor-cadangan-status"></span>' +
-      '</div></div>';
+      '</div>' +
+      '<div class="flex gap-1 flex-wrap items-center mt-2">' +
+      '<button type="button" class="btn btn-secondary" id="impor-lokal">' + UI.icon('refresh', 18) + ' Impor Data Lokal ke Supabase</button>' +
+      '<button type="button" class="btn btn-secondary" id="impor-json">Impor dari Berkas JSON</button>' +
+      '<button type="button" class="btn btn-danger" id="bersihkan-lokal">Bersihkan data lokal</button>' +
+      '<input type="file" id="impor-berkas" accept="application/json,.json" hidden>' +
+      '</div>' +
+      '<div class="small muted mt-1" id="ekspor-cadangan-status"></div>' +
+      '<pre class="small muted" id="impor-laporan" style="white-space:pre-wrap;display:none"></pre>' +
+      '</div>';
 
     root.innerHTML = html;
 
@@ -4863,6 +4871,81 @@ var EkskulPages = (function () {
     if (tombolEkspor) tombolEkspor.addEventListener('click', function () { jalanEkspor(tombolEkspor, true); });
     var tombolEksporRingan = root.querySelector('#ekspor-cadangan-ringan');
     if (tombolEksporRingan) tombolEksporRingan.addEventListener('click', function () { jalanEkspor(tombolEksporRingan, false); });
+
+    var kotakImpor = root.querySelector('#impor-laporan');
+    function tampilkanLaporanImpor(h) {
+      if (kotakImpor) {
+        kotakImpor.style.display = 'block';
+        kotakImpor.textContent = (typeof Impor !== 'undefined' && Impor && Impor.laporanTeks)
+          ? Impor.laporanTeks(h) : JSON.stringify(h, null, 1);
+      }
+      if (typeof Impor !== 'undefined' && Impor && Impor.tandaiSudahDiimpor) Impor.tandaiSudahDiimpor();
+      Utils.toast('Impor selesai: ' + h.total.berhasil + ' berhasil, ' + h.total.dilewati +
+        ' dilewati, ' + h.total.bentrok + ' bentrok.', h.total.galat ? 'danger' : 'success');
+    }
+    function jalankanImpor(tombol) {
+      if (typeof Impor === 'undefined' || !Impor) {
+        Utils.toast('Modul impor tidak tersedia.', 'danger');
+        return;
+      }
+      tombol.disabled = true;
+      if (kotakImpor) { kotakImpor.style.display = 'block'; kotakImpor.textContent = 'Mengimpor...'; }
+      Impor.jalankan(null, function (jenis, hasil) {
+        if (kotakImpor) kotakImpor.textContent = 'Mengimpor ' + jenis + '... (' + hasil.berhasil + ' berhasil)';
+      }).then(function (h) {
+        tombol.disabled = false;
+        tampilkanLaporanImpor(h);
+      }, function (err) {
+        tombol.disabled = false;
+        if (kotakImpor) kotakImpor.textContent = '';
+        Utils.toast(err && err.message ? err.message : 'Impor gagal.', 'danger');
+      });
+    }
+    var tombolImpor = root.querySelector('#impor-lokal');
+    if (tombolImpor) {
+      tombolImpor.addEventListener('click', function () {
+        UI.confirmDialog(
+          'Impor SELURUH data lokal browser ini ke Supabase? Data yang sudah ada dan lebih baru tidak akan ditimpa. ' +
+          'Jalankan di SETIAP laptop yang pernah dipakai mengisi data.',
+          'Konfirmasi Impor Data Lokal'
+        ).then(function (ok) {
+          if (ok) jalankanImpor(tombolImpor);
+        });
+      });
+    }
+    var tombolImporJson = root.querySelector('#impor-json');
+    var inputImpor = root.querySelector('#impor-berkas');
+    if (tombolImporJson && inputImpor) {
+      tombolImporJson.addEventListener('click', function () { inputImpor.click(); });
+      inputImpor.addEventListener('change', function () {
+        var f = inputImpor.files && inputImpor.files[0];
+        if (!f) return;
+        if (typeof Impor === 'undefined' || !Impor || !Impor.dariBerkas) return;
+        Impor.dariBerkas(f).then(function (h) {
+          tampilkanLaporanImpor(h);
+          inputImpor.value = '';
+        }, function (err) {
+          inputImpor.value = '';
+          Utils.toast(err && err.message ? err.message : 'Berkas tidak bisa dibaca.', 'danger');
+        });
+      });
+    }
+    var tombolBersih = root.querySelector('#bersihkan-lokal');
+    if (tombolBersih) {
+      tombolBersih.addEventListener('click', function () {
+        UI.confirmDialog(
+          'Hapus SEMUA data bisnis ekskul di browser ini (localStorage)? Data tidak bisa dikembalikan. ' +
+          'Pastikan Anda sudah menjalankan "Impor Data Lokal ke Supabase".',
+          'Konfirmasi Bersihkan Data Lokal'
+        ).then(function (ok) {
+          if (!ok) return;
+          if (typeof Impor === 'undefined' || !Impor || !Impor.bersihkanLokal) return;
+          var h = Impor.bersihkanLokal();
+          Utils.toast('Data lokal dibersihkan (' + h.jumlah + ' kunci dihapus).', 'success');
+          pagePengaturan(root);
+        });
+      });
+    }
 
     if (tab === 'role') {
       var rt2 = state.pengaturanRoleTab;
