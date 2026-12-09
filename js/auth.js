@@ -56,10 +56,12 @@ var Auth = (function () {
   function saveSession(user) {
     var session = {
       userId: user.id,
+      id: user.id,
       role: user.role,
       nama: user.nama,
       username: user.username,
       id_atlet: user.id_atlet || null,
+      status: user.status || 'aktif',
       exp: Date.now() + CONFIG.SESSION_HOURS * 3600 * 1000
     };
     localStorage.setItem(SESSION_KEY, JSON.stringify(session));
@@ -85,7 +87,25 @@ var Auth = (function () {
     var session = getSession();
     if (!session) return null;
     var user = Store.find('users', session.userId);
-    if (!user || user.status === 'nonaktif') {
+    if (!user) {
+      // Akun Supabase Auth yang BELUM punya record di koleksi lokal lama.
+      // Jangan langsung keluarkan pengguna - pakai data dari sesi yang sudah
+      // tervalidasi saat login. (Sebelumnya: sesi dihapus sehingga pengguna
+      // dilempar kembali ke halaman login padahal login-nya berhasil.)
+      if (session.role) {
+        return {
+          id: session.userId,
+          nama: session.nama,
+          username: session.username,
+          role: session.role,
+          id_atlet: session.id_atlet || null,
+          status: session.status || 'aktif'
+        };
+      }
+      logout();
+      return null;
+    }
+    if (user.status === 'nonaktif') {
       logout();
       return null;
     }
