@@ -19,6 +19,11 @@ create extension if not exists pgcrypto;
 -- ---------- 1. Pemetaan nama pengguna -> email internal --------------
 -- HARUS sama persis dengan js/supabase-auth.js -> emailDari() dan
 -- supabase/functions/admin-manage-user/index.ts -> emailDari().
+--
+-- DROP dulu: versi sebelumnya memakai nama parameter 'nama_pengguna',
+-- sedangkan versi ini 'p_username'. CREATE OR REPLACE tidak boleh
+-- mengganti nama parameter (galat 42P13), jadi harus di-drop dulu.
+drop function if exists public.email_internal(text);
 create or replace function public.email_internal(p_username text)
 returns text
 language sql immutable
@@ -34,7 +39,8 @@ $$;
 -- PERINGATAN KEAMANAN: fungsi ini callable oleh anon. Manfaat yang bisa
 -- dipetik sangat kecil (hanya mendapat "apakah ID ini terdaftar"), tetapi
 -- pembatasan laju (rate limit) tetap disarankan di lapisan Edge Function
--- bila kelak ada tanda penyalahgunaan.
+--     bila kelak ada tanda penyalahgunaan.
+drop function if exists public.email_untuk_pengguna(text);
 create or replace function public.email_untuk_pengguna(p_id text)
 returns text
 language sql stable security definer set search_path = public
@@ -59,6 +65,7 @@ revoke all on function public.email_untuk_pengguna(text) from public;
 grant execute on function public.email_untuk_pengguna(text) to anon, authenticated;
 
 -- ---------- 3. Peran & sekolah pengguna yang sedang login ------------
+drop function if exists public.profil_saya_eks();
 create or replace function public.profil_saya_eks()
 returns table (username text, peran text, sekolahId text, sekolahIds jsonb, status text)
 language sql stable security definer set search_path = public
