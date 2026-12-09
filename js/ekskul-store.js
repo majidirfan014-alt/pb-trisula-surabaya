@@ -633,6 +633,11 @@ var EkskulAuth = (function () {
   var janjiMigrasi = null;
   var KUNCI_MIGRASI = 'ekskul_auth_sudah_migrasi';
   function sudahMigrasiAuth() {
+    // Utamakan Supabase Auth selama modulnya tersedia; tidak bergantung pada
+    // penanda yang harus dibaca sebelum login (rawan terhalang RLS).
+    if (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && typeof SupabaseAuth.login === 'function') {
+      return Promise.resolve(true);
+    }
     if (janjiMigrasi) return janjiMigrasi;
     try {
       if (localStorage.getItem(KUNCI_MIGRASI) === '1') return Promise.resolve(true);

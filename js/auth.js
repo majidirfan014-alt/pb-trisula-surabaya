@@ -93,13 +93,20 @@ var Auth = (function () {
   }
 
   // Penanda bahwa akun sudah dimigrasi ke Supabase Auth (ditulis oleh
-  // tools/migrasi-auth.js). Selama penanda ini belum ada, aplikasi memakai
-  // login lama (hash lokal) seperti biasa agar tidak ada yang terkunci.
-  // Hasil positif disimpan di localStorage supaya tetap berlaku bila
-  // pembacaan berikutnya gagal (mis. jaringan bermasalah).
+  // tools/migrasi-auth.js).
+  //
+  // CATATAN PENTING: selama modul SupabaseAuth tersedia, kita UTAMAKAN
+  // Supabase Auth tanpa menunggu penanda. Alasannya: penanda itu harus
+  // dibaca SEBELUM login, sehingga rawan terhalang kebijakan RLS dan
+  // membuat semua orang tidak bisa masuk. Dengan mencoba Supabase Auth
+  // lebih dulu lalu jatuh ke login lama bila gagal, login tetap berfungsi
+  // dalam kondisi apa pun.
   var janjiSudahMigrasi = null;
   var KUNCI_MIGRASI = 'pbts_auth_sudah_migrasi';
   function sudahMigrasiAuth() {
+    if (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && typeof SupabaseAuth.login === 'function') {
+      return Promise.resolve(true);
+    }
     if (janjiSudahMigrasi) return janjiSudahMigrasi;
     try {
       if (localStorage.getItem(KUNCI_MIGRASI) === '1') {
@@ -118,8 +125,6 @@ var Auth = (function () {
           }
           resolve(ada);
         }, function () {
-          // Gagal membaca: asumsikan sudah dimigrasi (lebih aman - memaksa
-          // Supabase Auth daripada jatuh ke login hash lokal).
           try { localStorage.setItem(KUNCI_MIGRASI, '1'); } catch (e) {}
           resolve(true);
         });
