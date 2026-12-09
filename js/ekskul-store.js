@@ -690,26 +690,28 @@ var EkskulAuth = (function () {
           throw new Error('Modul autentikasi tidak tersedia. Muat ulang halaman.');
         }
         return SupabaseAuth.login(uname, password).catch(function (e) {
-          // Terjemahkan & bedakan pesan galat Supabase Auth.
-          // Catatan: Supabase sengaja menyamakan pesan untuk "tidak terdaftar"
-          // dan "sandi salah", jadi keduanya tetap satu pesan umum.
+          // Terjemahkan pesan galat Supabase Auth ke Bahasa Indonesia.
+          //
+          // PENTING: Supabase sengaja menyamakan pesan untuk "tidak
+          // terdaftar" dan "sandi salah". Kita HARUS ikut menyamakannya,
+          // supaya tidak membocorkan apakah sebuah nama pengguna terdaftar.
           var pesan = String((e && e.message) || '');
-          var rekam = cariRekamLokal(uname);
           if (/network|fetch failed|failed to fetch/i.test(pesan)) {
             throw new Error('Tidak dapat terhubung ke server. Periksa koneksi internet Anda, lalu coba lagi.');
           }
-          if (rekam && (rekam.status === 'menunggu')) {
+          var rekam = cariRekamLokal(uname);
+          if (rekam && rekam.status === 'menunggu') {
             throw new Error('Akun Anda menunggu persetujuan. Silakan tunggu pengelola menyetujui.');
           }
           if (rekam && (rekam.status === 'nonaktif' || rekam.status === 'ditolak')) {
             throw new Error('Akun Anda dinonaktifkan. Hubungi pengelola sekolah atau pelatih.');
           }
-          // Akun ada di aplikasi tapi Supabase Auth tidak mengenalinya:
-          // berarti akun login belum dibuat (bukan salah kata sandi).
-          if (rekam) {
-            throw new Error('Akun Anda belum siap untuk login. Hubungi pengelola sekolah atau pelatih untuk membuat akun login.');
-          }
-          throw new Error('Nama pengguna atau kata sandi salah.');
+          // Pesan umum untuk seluruh kegagalan kredensial - tidak
+          // membedakan "tidak terdaftar" vs "sandi salah" vs "akun login
+          // belum dibuat". Keterangan tambahan tetap diberikan tanpa
+          // membuka status pendaftaran.
+          throw new Error('Nama pengguna atau kata sandi salah. Bila Anda yakin sudah benar, ' +
+            'hubungi pengelola sekolah atau pelatih untuk memastikan akun login Anda sudah aktif.');
         }).then(function () {
           return loginLama(uname, password).catch(function (err) {
             // Belum ada record ekskul lokal. Bentuk sesi dari tabel profil.
