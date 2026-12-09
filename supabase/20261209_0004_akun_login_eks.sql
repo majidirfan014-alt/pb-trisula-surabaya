@@ -28,7 +28,12 @@ create or replace function public.email_internal(p_username text)
 returns text
 language sql immutable
 as $$
-  select lower(regexp_replace(trim(coalesce(p_username, '')), '[^a-z0-9._-]', '', 'g')) || '@pbtrisula.local'
+  -- lower() HARUS dijalankan SEBELUM regexp_replace, bukan sesudah.
+  -- Versi sebelumnya salah urutan sehingga huruf besar ikut terhapus:
+  --   'Uji Nama' -> 'jiama@...' (salah, huruf U dan N hilang)
+  --   seharusnya -> 'ujinama@...'
+  select regexp_replace(lower(trim(coalesce(p_username, ''))), '[^a-z0-9._-]', '', 'g')
+         || '@pbtrisula.local'
 $$;
 
 -- ---------- 2. Cari email login dari ID siswa (EKS-001) --------------
