@@ -46,10 +46,25 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return balas(405, { galat: "Metode tidak diizinkan." });
 
-  const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+  // service_role dibaca dari environment Supabase SAJA, tidak pernah dari
+  // kode klien/repository.
+  //
+  // SUPABASE_SERVICE_ROLE_KEY disediakan OTOMATIS oleh Supabase untuk
+  // setiap Edge Function (bersama SUPABASE_URL dan SUPABASE_ANON_KEY),
+  // sehingga tidak perlu membuat secret secara manual. Nama dengan awalan
+  // "SUPABASE_" memang ditolak untuk secret buatan sendiri.
+  //
+  // SERVICE_ROLE_KEY adalah nama alternatif yang diizinkan, dipakai bila
+  // suatu saat variabel bawaan tidak tersedia.
+  const SERVICE_ROLE =
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SERVICE_ROLE_KEY") || "";
+  const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
   if (!SERVICE_ROLE || !SUPABASE_URL) {
-    return balas(500, { galat: "Konfigurasi server belum lengkap." });
+    return balas(500, {
+      galat: "Konfigurasi server belum lengkap. Pastikan variabel bawaan Supabase " +
+        "(SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY) tersedia, atau buat secret " +
+        "bernama SERVICE_ROLE_KEY (tanpa awalan SUPABASE_).",
+    });
   }
 
   // ---- 1. Verifikasi JWT pemanggil -------------------------------
