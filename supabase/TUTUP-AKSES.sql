@@ -57,7 +57,12 @@ create policy d_pribadi_tulis on public.dokumen for all to authenticated
                 'keuangan_tagihan','keuangan_pembayaran','keuangan_rekening','keuangan_audit')
     and public.peran_saya() in ('superadmin','asisten')
   )
-  with check (public.peran_saya() in ('superadmin','asisten'));
+  with check (
+    koleksi in ('users','athletes','attendance','logbook_entries','physical_tests',
+                'monitoring','matches','absensi_asisten','pembayaran',
+                'keuangan_tagihan','keuangan_pembayaran','keuangan_rekening','keuangan_audit')
+    and public.peran_saya() in ('superadmin','asisten')
+  );
 
 -- ---------- 1b. Data master (parameter, lokasi, jadwal, dll.) --------
 -- Semua yang login boleh MELIHAT (dipakai untuk form), hanya staf yang
@@ -74,7 +79,11 @@ create policy d_master_tulis on public.dokumen for all to authenticated
                 'match_kategori','menu_config','jenis_tagihan','sistem')
     and public.peran_saya() in ('superadmin','asisten')
   )
-  with check (public.peran_saya() in ('superadmin','asisten'));
+  with check (
+    koleksi in ('log_parameters','test_types','lokasi_latihan','jadwal_sesi',
+                'match_kategori','menu_config','jenis_tagihan','sistem')
+    and public.peran_saya() in ('superadmin','asisten')
+  );
 
 -- ---------- 1c. Modul Ekstrakurikuler --------------------------------
 -- Pelatih Ekskul   : akses penuh
