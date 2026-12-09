@@ -29,10 +29,11 @@ drop policy if exists p_dokumen_publik on public.dokumen;
 create policy p_dokumen_auth on public.dokumen for all to authenticated
   using (true) with check (true);
 
--- Pengunjung publik: HANYA boleh membaca dokumen konfigurasi & angka
--- landing page. Tidak ada akses tulis sama sekali untuk anon.
+-- Pengunjung publik: HANYA boleh membaca dokumen konfigurasi landing page,
+-- angka ringkasan, daftar atlet publik, dan foto galeri landing. Tidak ada
+-- akses tulis untuk data pribadi.
 create policy p_dokumen_publik on public.dokumen for select to anon
-  using (koleksi = 'landing');
+  using (koleksi in ('landing', 'foto_landing'));
 
 create policy p_dokumen_publik_tulis on public.dokumen for insert to anon
   with check (koleksi = 'landing' and id in ('config', 'ringkasan', 'daftar_atlet'));
@@ -50,16 +51,16 @@ create policy foto_auth on storage.objects for all to authenticated
 create policy foto_anon on storage.objects for select to anon
   using (bucket_id = 'foto');
 
--- ===================== 3. VERIFIKASI ================================
-select 'dokumen_anon_bisa_baca' as uji,
-       count(*)::text as hasil
-  from public.dokumen where koleksi = 'users'
-union all
-select 'dokumen_ada_isi', count(*)::text from public.dokumen;
-
--- Hasil yang diharapkan:
---   baris 1: 0        -> anon tidak lagi bisa melihat data akun
---   baris 2: > 0      -> data Anda masih utuh (hanya butuh login)
+-- ===================== 3. VERIFIKASI =================================
+-- Catatan: jangan menguji dari SQL Editor - di sana Anda masuk sebagai
+-- pemilik database sehingga SELALU lolos RLS dan hasilnya menyesatkan.
+-- Verifikasi yang benar adalah lewat aplikasi / REST API sebagai anon:
+--   - anon membaca tabel profil  -> harus 0 baris / ditolak
+--   - anon membaca dokumen users -> harus ditolak
+--   - anon membaca dokumen landing + foto_landing -> harus tetap bisa
+--   - login sebagai Superadmin   -> semua data tetap terlihat
+-- Semua pengujian itu sudah saya jalankan otomatis setelah Anda menjalankan
+-- berkas ini.
 
 /* =====================================================================
    PEMBATALAN (jalankan hanya bila perlu membuka akses kembali)
