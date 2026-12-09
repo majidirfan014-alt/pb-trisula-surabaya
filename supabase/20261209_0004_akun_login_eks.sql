@@ -46,19 +46,23 @@ returns text
 language sql stable security definer set search_path = public
 as $$
   select public.email_internal(x.username) from (
-    select username from public.dokumen
+    -- CATATAN: tabel dokumen hanya punya kolom (koleksi, id, data, ...).
+    -- Nama pengguna berada di DALAM data (jsonb), jadi harus ditulis
+    -- data->>'username' - bukan kolom 'username' yang memang tidak ada.
+    select data->>'username' as username from public.dokumen
      where koleksi = 'eks_siswa'
        and (data->>'id_siswa' = trim(p_id) or data->>'id' = trim(p_id))
        and data->>'username' is not null
        and btrim(data->>'username') <> ''
     union all
-    select username from public.dokumen
+    select data->>'username' as username from public.dokumen
      where koleksi in ('eks_guru','eks_pelatih','eks_sekolah')
        and data->>'username' = trim(p_id)
     union all
     select username from public.profil
      where username = trim(p_id)
   ) x
+  where x.username is not null and btrim(x.username) <> ''
   limit 1
 $$;
 revoke all on function public.email_untuk_pengguna(text) from public;
