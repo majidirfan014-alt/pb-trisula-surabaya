@@ -276,10 +276,9 @@ var LandingStore = (function () {
     });
   }
 
-  // Simpan ke penyimpanan cloud lebih dulu; bila tidak bisa, coba
-  // Supabase Storage, lalu kembalikan galat bila keduanya gagal.
-  // gagal agar pemanggil menampilkan penyebab + tombol Coba Lagi.
-  function simpanKeCloud(blob, opts) {
+  // Simpan foto ke penyimpanan cloud (tabel foto) dan kembalikan referensinya.
+  // Hanya SATU tujuan - tidak ada cadangan di sini.
+  function simpanKeDokumenCloud(blob) {
     if (typeof Cloud === 'undefined' || !Cloud || typeof Cloud.fotoDbSimpan !== 'function') {
       return Promise.resolve({ url: '', galat: 'Modul cloud tidak memuat penyimpanan foto.' });
     }
@@ -300,12 +299,28 @@ var LandingStore = (function () {
     });
   }
 
+  // Orkestrator: simpan ke penyimpanan cloud lebih dulu; bila gagal atau
+  // tidak menghasilkan URL, coba Supabase Storage sebagai cadangan.
+  //
+  // CATATAN: sebelumnya ada DUA fungsi bernama simpanKeCloud. Fungsi kedua
+  // memanggil 'simpanKeCloud' yang - karena nama sama - merujuk pada dirinya
+  // sendiri, sehingga selalu berakhir dengan "Maximum call stack size exceeded"
+  // setiap kali foto diunggah. Kini pemanggilannya eksplisit.
   function simpanKeCloud(blob, opts) {
     opts = opts || {};
-    return simpanKeCloud(blob, opts).then(function (hasil) {
-      if (hasil.url) return hasil;
-      // Cadangan: Supabase Storage.
-      return unggahKeCloud(blob, opts.folder, opts.nama);
+    return simpanKeDokumenCloud(blob).then(function (hasil) {
+      if (hasil && hasil.url) return hasil;
+      return unggahKeCloud(blob, opts.folder, opts.nama).then(function (hasil2) {
+        return hasil2 && hasil2.url ? hasil2 : { url: '', galat: (hasil && hasil.galat) || (hasil2 && hasil2.galat) || 'Gagal menyimpan foto.' };
+      }, function (e2) {
+        return { url: '', galat: (hasil && hasil.galat) || (e2 && e2.message) || 'Gagal menyimpan foto.' };
+      });
+    }, function (e) {
+      return unggahKeCloud(blob, opts.folder, opts.nama).then(function (hasil2) {
+        return hasil2 && hasil2.url ? hasil2 : { url: '', galat: (e && e.message) || 'Gagal menyimpan foto.' };
+      }, function (e2) {
+        return { url: '', galat: (e && e.message) || (e2 && e2.message) || 'Gagal menyimpan foto.' };
+      });
     });
   }
 
