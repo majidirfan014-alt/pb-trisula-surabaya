@@ -658,6 +658,24 @@ var EkskulAuth = (function () {
     return janjiMigrasi;
   }
 
+  // Cari record akun ekskul berdasarkan nama pengguna (atau ID siswa),
+  // untuk memeriksa status akun saat login gagal.
+  function cariRekamLokal(uname) {
+    var u = normalizeUsername(uname);
+    if (!u) return null;
+    var kol = ['students', 'teachers', 'coaches', 'schools'];
+    for (var i = 0; i < kol.length; i++) {
+      var rows = EkskulStore.all(kol[i]);
+      for (var j = 0; j < rows.length; j++) {
+        var r = rows[j];
+        if (!r) continue;
+        if (normalizeUsername(r.username) === u) return r;
+        if (r.id_siswa && normalizeUsername(r.id_siswa) === u) return r;
+      }
+    }
+    return null;
+  }
+
   function login(username, password) {
     var uname = normalizeUsername(username);
     if (!uname || !password) {
@@ -671,12 +689,30 @@ var EkskulAuth = (function () {
         if (typeof SupabaseAuth === 'undefined' || !SupabaseAuth || !SupabaseAuth.login) {
           throw new Error('Modul autentikasi tidak tersedia. Muat ulang halaman.');
         }
-        return SupabaseAuth.login(uname, password).then(function () {
+        return SupabaseAuth.login(uname, password).catch(function (e) {
+          // Terjemahkan & bedakan pesan galat Supabase Auth.
+          // Catatan: Supabase sengaja menyamakan pesan untuk "tidak terdaftar"
+          // dan "sandi salah", jadi keduanya tetap satu pesan umum.
+          var pesan = String((e && e.message) || '');
+          var rekam = cariRekamLokal(uname);
+          if (/network|fetch failed|failed to fetch/i.test(pesan)) {
+            throw new Error('Tidak dapat terhubung ke server. Periksa koneksi internet Anda, lalu coba lagi.');
+          }
+          if (rekam && (rekam.status === 'menunggu')) {
+            throw new Error('Akun Anda menunggu persetujuan. Silakan tunggu pengelola menyetujui.');
+          }
+          if (rekam && (rekam.status === 'nonaktif' || rekam.status === 'ditolak')) {
+            throw new Error('Akun Anda dinonaktifkan. Hubungi pengelola sekolah atau pelatih.');
+          }
+          // Akun ada di aplikasi tapi Supabase Auth tidak mengenalinya:
+          // berarti akun login belum dibuat (bukan salah kata sandi).
+          if (rekam) {
+            throw new Error('Akun Anda belum siap untuk login. Hubungi pengelola sekolah atau pelatih untuk membuat akun login.');
+          }
+          throw new Error('Nama pengguna atau kata sandi salah.');
+        }).then(function () {
           return loginLama(uname, password).catch(function (err) {
-            // Belum ada record ekskul lokal (mis. akun Superadmin yang dibuat
-            // lewat Supabase Auth). Bentuk sesi dari tabel profil. Hanya
-            // pengguna yang profilnya berperan superadmin yang diberi akses
-            // penuh - tidak otomatis untuk siapa pun yang berhasil login.
+            // Belum ada record ekskul lokal. Bentuk sesi dari tabel profil.
             return SupabaseAuth.profilSaya().then(function (p) {
               var peran = (p && p.peran) ? p.peran : '';
               if (peran === 'superadmin' || peran === 'pelatih_kepala') {
