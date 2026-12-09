@@ -2,13 +2,15 @@ var LandingStore = (function () {
   var KEY = CONFIG.PREFIX + 'landing';
   var DB_FOTO = CONFIG.PREFIX + 'foto';
   var TOKOH = 'idb:';            // referensi foto di IndexedDB (lokal)
-  var TOKOH_FIRE = 'firestore:'; // referensi foto di Firestore (cloud, gratis)
+  var TOKOH_CLOUD = 'firestore:'; // token format referensi foto lama (NILAI tetap 'firestore:' demi
+//                                 kompatibilitas data tersimpan; tidak ada hubungannya dengan
+//                                 Firebase - foto kini di Supabase).
   var listeners = [];
 
-  // Foto disimpan di "cloud" (Firestore -> URL publik Storage bila tersedia),
+  // Foto disimpan di "cloud" (Supabase -> URL publik Storage bila tersedia),
   // cadangan lokal di IndexedDB. Konfigurasi hanya menyimpan REFERENSI
-  // (firestore:xxx / idb:xxx / https://...) — hemat kuota & sinkron antar
-  // perangkat karena koleksi foto Firestore bisa dibaca publik.
+  // (token-cloud:xxx / idb:xxx / https://...) — hemat kuota & sinkron antar
+  // perangkat karena koleksi foto di Supabase bisa dibaca publik.
   var cacheFoto = {};   // referensi lengkap -> data URL / Blob (data lama)
   var cacheUrl = {};    // referensi lengkap -> object URL yang sedang dipakai
   var janjiDb = null;
@@ -16,7 +18,7 @@ var LandingStore = (function () {
   var MAKS_ASLI = 10 * 1024 * 1024;    // file asli yang diterima
   var MAKS_HASIL = 2 * 1024 * 1024;    // batas ukuran hasil kompresi
   var MAKS_LEBAR = 1600;               // lebar maksimum hasil
-  var MAKS_FIRE = 650 * 1024;          // ~870KB base64 — aman di bawah 1 MB dokumen Firestore
+  var MAKS_CLOUD = 650 * 1024;          // ~870KB base64 — aman di bawah 1 MB batas dokumen Supabase
 
   function idbTersedia() {
     try {
@@ -133,13 +135,13 @@ var LandingStore = (function () {
 
   function refDariNilai(v) {
     var s = String(v || '');
-    if (s.indexOf(TOKOH) === 0 || s.indexOf(TOKOH_FIRE) === 0) return s;
+    if (s.indexOf(TOKOH) === 0 || s.indexOf(TOKOH_CLOUD) === 0) return s;
     return '';
   }
 
   // Ubah nilai foto di konfigurasi menjadi sumber yang bisa dipakai <img src>.
-  // Referensi firestore:/idb: diubah menjadi data URL / object URL dari cache
-  // (cache diisi dari Firestore sehingga tampil di perangkat mana pun);
+  // Referensi cloud:/idb: diubah menjadi data URL / object URL dari cache
+  // (cache diisi dari Supabase sehingga tampil di perangkat mana pun);
   // URL/path diteruskan apa adanya.
   function urlFoto(v) {
     var s = String(v || '');
@@ -165,7 +167,7 @@ var LandingStore = (function () {
     return new Blob([arr], { type: (tipe && tipe[1]) || 'image/jpeg' });
   }
 
-  // Simpan foto ke PENYIMPANAN TERPUSAT (Firebase Storage) dan kembalikan
+  // Simpan foto ke PENYIMPANAN TERPUSAT (Supabase Storage) dan kembalikan
   // URL publiknya; bila cloud tidak tersedia, fallback ke IndexedDB lokal,
   // lalu data URL. TIDAK PERNAH menyimpan blob URL (mati setelah refresh).
   function cloudSiap() {
@@ -176,7 +178,7 @@ var LandingStore = (function () {
     }
   }
 
-  // Tunggu layanan cloud siap (SDK Firebase dimuat) maksimal `budget` ms.
+  // Tunggu layanan cloud siap (Supabase terhubung) maksimal `budget` ms.
   function tungguCloudSiap(budget) {
     if (cloudSiap()) return Promise.resolve(true);
     try {
@@ -206,7 +208,7 @@ var LandingStore = (function () {
     });
   }
 
-  // Unggah Blob ke Firebase Storage -> URL publik (bisa dibuka tanpa login).
+  // Unggah Blob ke Supabase Storage -> URL publik (bisa dibuka tanpa login).
   // Mengembalikan { url, galat } — galat berisi pesan asli bila gagal.
   function unggahKeCloud(blob, folder, nama) {
     return tungguCloudSiap(5000).then(function (ok) {
@@ -215,7 +217,7 @@ var LandingStore = (function () {
           url: '',
           galat: 'Cloud tidak aktif: ' + (
             (typeof Cloud !== 'undefined' && Cloud && Cloud.diagnosa && Cloud.diagnosa().galatMuat) ||
-            'SDK Firebase tidak tersedia / konfigurasi belum diisi.'
+            'Layanan cloud tidak tersedia / konfigurasi Supabase belum diisi.'
           )
         };
       }
@@ -256,13 +258,13 @@ var LandingStore = (function () {
     });
   }
 
-  // Kecilkan ulang foto yang terlalu besar untuk dokumen Firestore (1 MB).
-  function perkecilUntukFirestore(blob) {
-    if (!blob || blob.size <= MAKS_FIRE) return Promise.resolve(blob);
+  // Kecilkan ulang foto yang terlalu besar untuk satu dokumen cloud.
+  function perkecilUntukCloud(blob) {
+    if (!blob || blob.size <= MAKS_CLOUD) return Promise.resolve(blob);
     return decodeGambar(blob).then(function (hasil) {
       var lebar = Math.min(1200, hasil.lebar);
       var tinggi = Math.max(1, Math.round(hasil.tinggi * (lebar / hasil.lebar)));
-      return kompres(hasil.sumber, lebar, tinggi, false, MAKS_FIRE).then(function (b) {
+      return kompres(hasil.sumber, lebar, tinggi, false, MAKS_CLOUD).then(function (b) {
         hasil.bersihkan();
         return b || blob;
       }, function () {
@@ -274,22 +276,22 @@ var LandingStore = (function () {
     });
   }
 
-  // Simpan ke cloud gratis (Firestore) lebih dulu; bila tidak bisa, coba
-  // Firebase Storage (butuh plan Blaze), lalu kembalikan galat bila keduanya
+  // Simpan ke penyimpanan cloud lebih dulu; bila tidak bisa, coba
+  // Supabase Storage, lalu kembalikan galat bila keduanya gagal.
   // gagal agar pemanggil menampilkan penyebab + tombol Coba Lagi.
-  function simpanKeFirestore(blob, opts) {
+  function simpanKeCloud(blob, opts) {
     if (typeof Cloud === 'undefined' || !Cloud || typeof Cloud.fotoDbSimpan !== 'function') {
       return Promise.resolve({ url: '', galat: 'Modul cloud tidak memuat penyimpanan foto.' });
     }
     var dataUrl = '';
-    return perkecilUntukFirestore(blob).then(function (b) {
+    return perkecilUntukCloud(blob).then(function (b) {
       return blobKeDataUrl(b);
     }).then(function (d) {
       dataUrl = d;
       if (!dataUrl) throw new Error('Gagal mengolah foto.');
       return Cloud.fotoDbSimpan(dataUrl);
     }).then(function (id) {
-      var ref = TOKOH_FIRE + id;
+      var ref = TOKOH_CLOUD + id;
       // Simpan ke cache agar pratinjau langsung tampil tanpa menunggu muat ulang.
       cacheFoto[ref] = dataUrl;
       return { url: ref, galat: '' };
@@ -300,9 +302,9 @@ var LandingStore = (function () {
 
   function simpanKeCloud(blob, opts) {
     opts = opts || {};
-    return simpanKeFirestore(blob, opts).then(function (hasil) {
+    return simpanKeCloud(blob, opts).then(function (hasil) {
       if (hasil.url) return hasil;
-      // Cadangan: Firebase Storage (tersedia bila proyek sudah plan Blaze).
+      // Cadangan: Supabase Storage.
       return unggahKeCloud(blob, opts.folder, opts.nama);
     });
   }
@@ -368,7 +370,7 @@ var LandingStore = (function () {
     });
   }
 
-  // Ambil Blob/data URL di balik sebuah nilai foto (idb: / firestore: / data:).
+  // Ambil Blob/data URL di balik sebuah nilai foto (idb: / token-cloud: / data:).
   function blobDariNilai(nilai) {
     var s = String(nilai || '');
     var ref = refDariNilai(s);
@@ -789,7 +791,7 @@ var LandingStore = (function () {
   // Muat semua foto dari IndexedDB ke cache, migrasi record lama (data URL)
   // menjadi Blob, lalu pindahkan foto base64 yang masih di konfigurasi
   // menjadi referensi IndexedDB. Aman diulang; foto tidak pernah dihapus.
-  // Muat foto dari Firestore (semua perangkat) + IndexedDB (perangkat ini)
+  // Muat foto dari Supabase (semua perangkat) + IndexedDB (perangkat ini)
   // ke cache, migrasi record lama menjadi Blob, lalu perbaiki data lama di
   // konfigurasi. Aman diulang; foto tidak pernah dihapus.
   function hidupkan() {
@@ -822,7 +824,7 @@ var LandingStore = (function () {
       });
       return janji;
     }).then(function () {
-      // Foto di Firestore bersifat publik -> tampil di perangkat mana pun,
+      // Foto di Supabase bersifat publik -> tampil di perangkat mana pun,
       // bahkan bila perangkat ini belum pernah mengunggahnya.
       if (typeof Cloud === 'undefined' || !Cloud || typeof Cloud.fotoDbSemua !== 'function') {
         return null;
@@ -830,7 +832,7 @@ var LandingStore = (function () {
       return Cloud.fotoDbSemua().then(function (rows) {
         (rows || []).forEach(function (row) {
           if (row && row.id && row.data) {
-            var ref = TOKOH_FIRE + row.id;
+            var ref = TOKOH_CLOUD + row.id;
             if (!cacheFoto[ref]) cacheFoto[ref] = row.data;
           }
         });
@@ -882,7 +884,7 @@ var LandingStore = (function () {
         var blob = cacheFoto[v];
         if (blob && typeof blob !== 'string') unggahUlang.push({ jalan: jalan, blob: blob });
       }
-      // nilai firestore:/https: sudah di cloud -> biarkan
+      // nilai token-cloud:/https: sudah di cloud -> biarkan
     }
 
     (mentah.kolase || []).forEach(function (k, i) {

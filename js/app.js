@@ -535,12 +535,38 @@ var App = (function () {
       if (top.id) closeModalGuarded(top.id);
     });
 
+    // Versi aplikasi di bilah atas: memudahkan membandingkan versi yang
+    // dipakai tiap perangkat saat menelusuri masalah sinkronisasi.
+    try {
+      var elVersi = document.getElementById('app-versi');
+      if (elVersi) elVersi.textContent = 'v' + ((typeof CONFIG !== 'undefined' && CONFIG && CONFIG.VERSI_APLIKASI) || '');
+    } catch (e) {}
+
+    // Indikator status sinkronisasi (tampil hanya bila ada masalah kirim data).
+    if (typeof DataAPI !== 'undefined' && DataAPI && DataAPI.pasangStatusSinkron) {
+      try { DataAPI.pasangStatusSinkron(); } catch (e) {}
+    }
+
     var refreshBtn = document.getElementById('btn-refresh');
     if (refreshBtn) {
       refreshBtn.addEventListener('click', function () {
         setDirty(false);
-        render();
-        UI.toast('Data diperbarui.', 'success');
+        // Muat ulang dari Supabase lebih dulu, BARU render. Sebelumnya tombol
+        // ini hanya me-render ulang cache lokal sehingga data perangkat lain
+        // tidak pernah muncul.
+        refreshBtn.disabled = true;
+        var janji = (typeof Cloud !== 'undefined' && Cloud && Cloud.muatUlang)
+          ? Cloud.muatUlang() : Promise.resolve(false);
+        janji.then(function (ok) {
+          refreshBtn.disabled = false;
+          render();
+          UI.toast(ok ? 'Data terbaru dimuat dari server.' : 'Server tidak terjangkau. Menampilkan data terakhir.',
+            ok ? 'success' : 'danger');
+        }, function () {
+          refreshBtn.disabled = false;
+          render();
+          UI.toast('Server tidak terjangkau. Menampilkan data terakhir.', 'danger');
+        });
       });
     }
 

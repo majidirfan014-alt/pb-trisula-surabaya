@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>UJI SINKRON MULTI-MENU EKSKUL</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 20px; }
+  pre { background: #f8fafc; border: 1px solid #e2e8f0; padding: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>Uji sinkronisasi lintas perangkat - semua menu Ekstrakurikuler</h1>
+  <pre id="hasil">Menjalankan...</pre>
+  <pre id="galat"></pre>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/store.js"></script>
+  <script src="/js/filestore.js"></script>
+  <script src="/js/ekskul-store.js"></script>
+  <script src="/js/env.js"></script>
+  <script src="/js/cloud.js"></script>
+  <script src="/js/data-api.js"></script>
+  <script>
+  (function () {
+    var hasil = [], galat = [];
+    window.onerror = function (m, s, b) { galat.push('onerror: ' + m); };
+    function assert(n, k, d) { hasil.push({ nama: n, ok: !!k, detail: d || '' }); }
+    function tunda(ms) { return new Promise(function (r) { setTimeout(r, ms || 100); }); }
+    function param(n) { var m = new RegExp('[?&]' + n + '=([^&]*)').exec(location.search); return m ? decodeURIComponent(m[1]) : ''; }
+
+    var MODE = param('mode') || 'tulis';
+    var PENANDA = param('penanda') || ('uji-' + Date.now());
+
+    // [koleksi cloud, nama koleksi lokal, pembuat record]
+    var MENU = [
+      ['eks_penilaian', 'assessments', function (id) {
+        return { id: id, siswa_id: 'siswa_uji', tanggal: '2026-01-01', values: { p1: 7 }, kedisiplinan: 8,
+          catatan: 'uji sinkron penilaian', diinput_oleh: 'uji', diinput_peran: 'superadmin', dibuat_pada: new Date().toISOString() };
+      }],
+      ['eks_absensi', 'attendance', function (id) {
+        return { id: id, siswa_id: 'siswa_uji', tanggal: '2026-01-01', status: 'Hadir',
+          catatan: 'uji sinkron absensi', diinput_oleh: 'uji', dibuat_pada: new Date().toISOString() };
+      }],
+      ['eks_jurnal', 'jurnal', function (id) {
+        return { id: id, sekolahId: 'sekolah_uji', tanggal: '2026-01-01', tema: 'uji sinkron jurnal',
+          evaluasi: 'uji', catatan: 'uji', foto: [], diinputOleh: { id: 'uji', nama: 'Uji', peran: 'superadmin' },
+          dibuatPada: new Date().toISOString() };
+      }],
+      ['eks_pertandingan', 'matches', function (id) {
+        return { id: id, tanggal: '2026-01-01', turnamen: 'uji sinkron pertandingan', hasil: 'Menang',
+          skorSets: [], siswaIds: [], diinput_oleh: 'uji', dibuat_pada: new Date().toISOString() };
+      }],
+      ['eks_aktivitas', 'activity_log', function (id) {
+        return { id: id, aksi: 'uji sinkron pengelola user', target: PENANDA, detail: 'uji',
+          user_id: 'uji', user_nama: 'Uji', peran: 'superadmin', waktu: new Date().toISOString() };
+      }],
+      ['eks_parameter', 'parameters', function (id) {
+        return { id: id, nama: 'Parameter Uji ' + PENANDA, kategori: 'teknik', aktif: true, dibuat_pada: new Date().toISOString() };
+      }],
+      ['eks_sekolah', 'schools', function (id) {
+        return { id: id, nama: 'Sekolah Uji ' + PENANDA, alamat: 'uji', username: 'uji.' + PENANDA,
+          status: 'aktif', dibuat_pada: new Date().toISOString() };
+      }]
+    ];
+
+    function selesai() {
+      var teks = hasil.map(function (h) {
+        return (h.ok ? 'OK   ' : 'GAGAL') + ' | ' + h.nama + (h.detail ? ' | ' + h.detail : '');
+      }).join('\n');
+      var ok = hasil.filter(function (h) { return h.ok; }).length;
+      teks += '\n\nRINGKASAN: ' + ok + '/' + hasil.length + ' lulus';
+      teks += '\nGALAT CONSOLE: ' + (galat.length ? galat.length + ' galat' : 'tidak ada');
+      document.getElementById('hasil').textContent = teks;
+      document.getElementById('galat').textContent = galat.length ? galat.join('\n') : '(tanpa galat)';
+      document.title = 'UJI-SELESAI ' + ok + '/' + hasil.length + (galat.length ? ' GALAT:' + galat.length : ' TANPA-GALAT');
+    }
+
+    function cfg() {
+      return (window.SUPABASE_CONFIG && window.SUPABASE_CONFIG.url) ? window.SUPABASE_CONFIG
+        : { url: Cloud.KONFIG.url, anonKey: Cloud.KONFIG.anonKey };
+    }
+    async function bacaLangsung(koleksi) {
+      var c = cfg();
+      var r = await fetch(c.url + '/rest/v1/dokumen?select=id,data&koleksi=eq.' + koleksi + '&limit=2000', {
+        headers: { apikey: c.anonKey, Authorization: 'Bearer ' + c.anonKey }
+      });
+      return r.ok ? await r.json() : null;
+    }
+    async function hapusLangsung(koleksi, id) {
+      var c = cfg();
+      await fetch(c.url + '/rest/v1/dokumen?koleksi=eq.' + koleksi + '&id=eq.' + id, {
+        method: 'DELETE', headers: { apikey: c.anonKey, Authorization: 'Bearer ' + c.anonKey }
+      });
+    }
+
+    async function utama() {
+      localStorage.setItem('ekskul_session', JSON.stringify({
+        role: 'superadmin', userId: 'uji-admin', nama: 'Uji Sinkron', username: 'superadmin',
+        sekolah_id: null, sekolah_nama: '', exp: Date.now() + 3600000
+      }));
+      EkskulStore.init();
+      await Cloud.init();
+      for (var w = 0; w < 30; w++) { if (Cloud.siap && Cloud.siap()) break; await tunda(500); }
+      assert('Supabase terhubung', !!(Cloud.siap && Cloud.siap()));
+
+      if (MODE === 'tulis') {
+        // Tulis satu record uji ke SETIAP menu ekskul lewat jalur aplikasi.
+        MENU.forEach(function (m) {
+          var id = 'probe_' + m[1] + '_' + PENANDA;
+          try {
+            EkskulStore.insert(m[1], m[2](id));
+            assert('Tulis menu ' + m[0], true, id);
+          } catch (e) {
+            assert('Tulis menu ' + m[0], false, e.message);
+          }
+        });
+        await tunda(500);
+
+        // Tunggu semua terkirim.
+        var total = 0;
+        for (var i = 0; i < 60; i++) {
+          total = 0;
+          for (var j = 0; j < MENU.length; j++) {
+            var rows = await bacaLangsung(MENU[j][0]);
+            if (rows && rows.some(function (x) { return String(x.id).indexOf(PENANDA) !== -1; })) total++;
+          }
+          if (total >= MENU.length) break;
+          await tunda(500);
+        }
+        assert('Semua menu ekskul terkirim ke Supabase', total >= MENU.length,
+          total + ' dari ' + MENU.length + ' menu');
+        selesai();
+        return;
+      }
+
+      if (MODE === 'baca') {
+        await tunda(2500);
+        var terlihat = 0;
+        var detail = [];
+        for (var j = 0; j < MENU.length; j++) {
+          var rows = await bacaLangsung(MENU[j][0]);
+          var ada = rows && rows.some(function (x) { return String(x.id).indexOf(PENANDA) !== -1; });
+          if (ada) terlihat++;
+          detail.push(MENU[j][0] + '=' + (ada ? 'ADA' : 'tidak'));
+          assert('Perangkat B melihat data menu ' + MENU[j][0], !!ada);
+        }
+        assert('Semua menu terlihat di perangkat B tanpa muat ulang manual', terlihat >= MENU.length,
+          detail.join(', '));
+
+        // Bersihkan record uji dari Supabase.
+        for (var k = 0; k < MENU.length; k++) {
+          var rs = await bacaLangsung(MENU[k][0]);
+          (rs || []).forEach(function (x) {
+            if (String(x.id).indexOf(PENANDA) !== -1) hapusLangsung(MENU[k][0], x.id);
+          });
+        }
+        await tunda(1500);
+        var sisa = 0;
+        for (var k2 = 0; k2 < MENU.length; k2++) {
+          var rs2 = await bacaLangsung(MENU[k2][0]);
+          if (rs2 && rs2.some(function (x) { return String(x.id).indexOf(PENANDA) !== -1; })) sisa++;
+        }
+        assert('Semua record uji dibersihkan', sisa === 0, sisa ? sisa + ' masih ada' : 'bersih');
+        selesai();
+        return;
+      }
+
+      assert('Mode tidak dikenal: ' + MODE, false);
+      selesai();
+    }
+
+    window.addEventListener('DOMContentLoaded', function () {
+      utama().catch(function (e) { galat.push('FATAL: ' + (e && e.message ? e.message : e)); selesai(); });
+    });
+  })();
+  </script>
+</body>
+</html>

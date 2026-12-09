@@ -60,6 +60,19 @@ var DataAPI = (function () {
 
   function entitas(cloud) { return index[cloud] || null; }
 
+  // Apakah modul penyimpanan untuk entitas ini benar-benar dimuat di halaman
+  // ini? Halaman PB Trisula (app.html) TIDAK memuat EkskulStore dan halaman
+  // Ekstrakurikuler TIDAK memuat Store. Tanpa pengecekan ini, sinkronisasi
+  // akan menganggap koleksi milik modul lain kosong lalu menimpanya.
+  function tersedia(cloud) {
+    var e = entitas(cloud);
+    if (!e) return false;
+    if (e.sumber === 'eks') {
+      return typeof EkskulStore !== 'undefined' && !!EkskulStore;
+    }
+    return typeof Store !== 'undefined' && !!Store;
+  }
+
   function kunciLokal(e) {
     return (e.sumber === 'eks' ? 'ekskul_' : 'pbts_') + e.nama;
   }
@@ -201,6 +214,71 @@ var DataAPI = (function () {
     });
   }
 
+  /* ---------- indikator status sinkronisasi --------------------------
+     Tampil HANYA bila ada masalah (gagal kirim / offline) sehingga tidak
+     mengubah tampilan saat semuanya normal, tetapi kegagalan tidak pernah
+     disembunyikan ("tidak ada berhasil palsu"). */
+  function renderStatusSinkron(s) {
+    var el = (typeof document !== 'undefined') ? document.getElementById('status-sinkron') : null;
+    if (!el) return;
+    var bermasalah = !!(s && (s.gagal > 0 || !s.online || (s.siap === false && s.terakhir === 0)));
+    if (!bermasalah) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    var pesan = !s.online
+      ? 'Anda offline. Perubahan belum terkirim ke server.'
+      : (s.gagal > 0
+          ? (s.galat || (s.gagal + ' perubahan belum terkirim ke server.'))
+          : 'Menyambung ke server...');
+    el.hidden = false;
+    el.innerHTML =
+      '<div class="status-sinkron" role="alert">' +
+      '<span class="status-sinkron-teks">' + (typeof Utils !== 'undefined' && Utils ? Utils.esc(pesan) : pesan) + '</span>' +
+      '<button type="button" class="btn btn-sm btn-secondary" data-coba-lagi-sinkron>Coba lagi</button>' +
+      '</div>';
+    var tombol = el.querySelector('[data-coba-lagi-sinkron]');
+    if (tombol) {
+      tombol.addEventListener('click', function () {
+        tombol.disabled = true;
+        tombol.textContent = 'Mengirim...';
+        var janji = (typeof Cloud !== 'undefined' && Cloud && Cloud.kirimUlang) ? Cloud.kirimUlang() : Promise.resolve();
+        janji.then(function (st) {
+          tombol.disabled = false;
+          tombol.textContent = 'Coba lagi';
+          if (st && st.gagal) {
+            if (typeof Utils !== 'undefined' && Utils && Utils.toast) {
+              Utils.toast('Masih gagal terkirim ke server. Periksa koneksi internet Anda.', 'danger');
+            }
+          } else if (typeof Utils !== 'undefined' && Utils && Utils.toast) {
+            Utils.toast('Semua perubahan berhasil dikirim ke server.', 'success');
+            renderStatusSinkron({ gagal: 0, online: true, siap: true });
+          }
+        }, function () {
+          tombol.disabled = false;
+          tombol.textContent = 'Coba lagi';
+        });
+      });
+    }
+  }
+
+  function pasangStatusSinkron() {
+    if (typeof Cloud === 'undefined' || !Cloud || !Cloud.onStatusSinkron) return;
+    Cloud.onStatusSinkron(renderStatusSinkron);
+    if (Cloud.statusSinkron) renderStatusSinkron(Cloud.statusSinkron());
+    if (typeof window !== 'undefined') {
+      window.addEventListener('offline', function () {
+        renderStatusSinkron({ gagal: 0, online: false, siap: true });
+      });
+      window.addEventListener('online', function () {
+        if (Cloud.statusSinkron) renderStatusSinkron(Cloud.statusSinkron());
+      });
+    }
+  }
+
+
+
   return {
     ENTITAS: ENTITAS,
     entitas: entitas,
@@ -209,12 +287,16 @@ var DataAPI = (function () {
     bacaSemua: bacaSemua,
     tulisLokal: tulisLokal,
     daftarCloud: function () {
-      return ENTITAS.map(function (e) { return e.cloud; });
+      return ENTITAS.filter(function (e) { return tersedia(e.cloud); })
+        .map(function (e) { return e.cloud; });
     },
+    tersedia: tersedia,
     infoJaringan: infoJaringan,
     setStatus: setStatus,
     bannerHtml: bannerHtml,
     pasangBanner: pasangBanner,
+    pasangStatusSinkron: pasangStatusSinkron,
+    renderStatusSinkron: renderStatusSinkron,
     unggahBerkas: unggahBerkas
   };
 })();

@@ -83,7 +83,8 @@ async function utama() {
   }
 
   const tgl = new Date().toISOString().slice(0, 10);
-  const folder = path.join(ROOT, 'backup', 'supabase-' + tgl);
+  const jam = new Date().toISOString().slice(11, 19).replace(/:/g, '');
+  const folder = path.join(ROOT, 'backup', 'supabase-' + tgl + '_' + jam);
   fs.mkdirSync(folder, { recursive: true });
 
   // Daftar tabel: dicoba dari katalog; fallback ke daftar yang dipakai aplikasi.

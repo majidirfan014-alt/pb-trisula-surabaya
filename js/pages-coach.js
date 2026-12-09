@@ -3279,7 +3279,7 @@ var PagesCoach = (function () {
       '</div>' +
       '<div class="card mt-2">' +
       '<div class="card-title">' + UI.icon('save', 20) + 'Penyimpanan Foto</div>' +
-      '<p class="muted small">Foto yang diunggah disimpan ke <b>Firebase Storage</b> sehingga tampil di semua perangkat. ' +
+      '<p class="muted small">Foto yang diunggah disimpan ke <b>Supabase Storage</b> sehingga tampil di semua perangkat. ' +
       'Foto lama yang masih tersimpan lokal dapat dipindahkan ke cloud lewat tombol di bawah ini.</p>' +
       '<div class="flex gap-1 flex-wrap items-center">' +
       '<button type="button" class="btn btn-secondary" data-migrasi-foto>' + UI.icon('refresh', 20) + ' Pindahkan Foto Lama ke Cloud</button>' +

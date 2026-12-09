@@ -10,8 +10,7 @@ desktop.ini
 *.log
 *.tmp
 
-# Dataset hasil generate (berisi hash sandi demo) - dibuat ulang lewat
-# tools/gen-dataset.js, tidak perlu masuk repository publik
+# Dataset contoh lama (berisi hash sandi demo) - sudah dihapus bersama Firebase
 tools/firestore-data.json
 
 # Foto uji-coba unggah yang tersimpan di root proyek (bukan aset repo)

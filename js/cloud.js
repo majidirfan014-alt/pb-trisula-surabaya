@@ -5,7 +5,7 @@
 
    Model penyimpanan mengikuti pola lama (kompatibel):
    - Tabel "dokumen" (koleksi, id, data jsonb) menggantikan koleksi
-     Firestore: users, athletes, matches, logbook_entries, jadwal_sesi,
+     Tabel "dokumen": users, athletes, matches, logbook_entries, jadwal_sesi,
      lokasi_latihan, landing, foto_landing.
    - Foto/berkas diunggah ke Supabase Storage (bucket publik) -> URL publik.
    - Sinkronisasi: pull saat mulai, push setiap perubahan lokal (debounce),
@@ -27,8 +27,17 @@ var Cloud = (function () {
   };
   try {
     if (typeof window !== 'undefined' && window.SUPABASE_CONFIG) {
-      if (window.SUPABASE_CONFIG.url) KONFIG.url = window.SUPABASE_CONFIG.url;
-      if (window.SUPABASE_CONFIG.anonKey) KONFIG.anonKey = window.SUPABASE_CONFIG.anonKey;
+      var cfgLuar = window.SUPABASE_CONFIG;
+      // Mode uji/lokal: set window.SUPABASE_CONFIG = { nonaktif: true }
+      // SEBELUM cloud.js dimuat supaya aplikasi tidak pernah menyentuh
+      // Supabase produksi dari harness pengujian.
+      if (cfgLuar.nonaktif === true) {
+        KONFIG.url = '';
+        KONFIG.anonKey = '';
+      } else {
+        if (cfgLuar.url) KONFIG.url = cfgLuar.url;
+        if (cfgLuar.anonKey) KONFIG.anonKey = cfgLuar.anonKey;
+      }
     }
   } catch (e) {}
 
@@ -106,6 +115,7 @@ var Cloud = (function () {
       if (ok && !sudahSinkron) {
         sudahSinkron = true;
         mulaiSinkron();
+        mulaiPolling(30);
       }
       return ok;
     });
@@ -518,59 +528,31 @@ var Cloud = (function () {
     });
   }
 
-  // Tulis koleksi (timpa penuh): upsert semua record lokal + hapus dokumen
-  // cloud yang tidak ada lagi secara lokal agar penghapusan ikut tersinkron.
+  // Tulis koleksi ke cloud: UPSERT saja. TIDAK PERNAH menghapus baris cloud
+  // yang tidak ada di daftar lokal.
+  //
+  // Catatan penting: versi sebelumnya menghapus baris cloud yang tidak ada
+  // secara lokal ("agar penghapusan ikut tersinkron"). Perilaku itu sudah
+  // terbukti MENGHAPUS DATA PRODUKSI ketika satu perangkat memiliki cache
+  // lokal yang belum lengkap (misalnya setelah sinkronisasi gagal di tengah
+  // jalan, atau saat harness uji berjalan dengan data kosong). Karena itu
+  // penghapusan dimatikan: data yang sudah tersimpan tidak akan hilang hanya
+  // karena tidak ada di satu perangkat.
   function koleksiTulis(nama, items) {
     if (!items) return Promise.resolve(false);
     return muatSdk().then(function (ok) {
       if (!ok) return false;
       var daftar = (Array.isArray(items) ? items : [items]).filter(Boolean);
-      var lokal = {};
-      daftar.forEach(function (it) {
-        lokal[String(it.id || 'config')] = true;
-      });
-      var params = 'koleksi=eq.' + encodeURIComponent(nama);
-      return fetch(dasar() + '/rest/v1/dokumen?select=id&' + params, {
-        method: 'GET',
-        headers: header()
-      }).then(function (res) {
-        if (!res.ok) throw terjemahkanGalatHttp(res, nama);
-        return res.json();
-      }).then(function (rows) {
-        var janji = Promise.resolve();
-        var hilang = (rows || []).map(function (r) {
-          return String(r.id);
-        }).filter(function (id) {
-          return !lokal[id];
-        });
-        if (hilang.length) {
-          janji = janji.then(function () {
-            return fetch(dasar() + '/rest/v1/dokumen?' + params + '&id=in.(' +
-              hilang.map(function (id) {
-                return '"' + String(id).replace(/"/g, '') + '"';
-              }).join(',') + ')', {
-              method: 'DELETE',
-              headers: header()
-            }).then(function (res) {
-              if (!res.ok) throw terjemahkanGalatHttp(res, nama);
-            });
-          });
+      if (!daftar.length) return true;
+      return barisSimpan(nama, daftar.map(function (it) {
+        var id = String(it.id || 'config');
+        var salin = {};
+        for (var k in it) {
+          if (Object.prototype.hasOwnProperty.call(it, k)) salin[k] = it[k];
         }
-        if (daftar.length) {
-          janji = janji.then(function () {
-            return barisSimpan(nama, daftar.map(function (it) {
-              var id = String(it.id || 'config');
-              var salin = {};
-              for (var k in it) {
-                if (Object.prototype.hasOwnProperty.call(it, k)) salin[k] = it[k];
-              }
-              salin.id = id;
-              return { id: id, data: bersih(salin) };
-            }));
-          });
-        }
-        return janji;
-      }).then(function () {
+        salin.id = id;
+        return { id: id, data: bersih(salin) };
+      })).then(function () {
         return true;
       }, function () {
         return false;
@@ -672,7 +654,7 @@ var Cloud = (function () {
     }
     Object.keys(pushTertunda).forEach(function (n) {
       delete pushTertunda[n];
-      try { koleksiTulis(n, bacaKoleksi(n)); } catch (e) {}
+      try { pushDenganStatus(n); } catch (e) {}
     });
   }
 
@@ -733,6 +715,76 @@ var Cloud = (function () {
     muatLanding();
   }
 
+  /* ---------- status sinkronisasi ------------------------------------
+     Dipakai agar tidak ada "berhasil" palsu: setiap pengiriman ke Supabase
+     dicatat statusnya, dan kegagalan ditampilkan jelas ke pengguna. */
+  var sinkron = { antre: 0, terkirim: 0, gagal: 0, galat: '', terakhir: 0 };
+  var pendengarSinkron = [];
+
+  function statusSinkron() {
+    return {
+      antre: sinkron.antre,
+      terkirim: sinkron.terkirim,
+      gagal: sinkron.gagal,
+      galat: sinkron.galat,
+      terakhir: sinkron.terakhir,
+      online: (typeof navigator !== 'undefined' && navigator.onLine !== false),
+      siap: status === 'siap'
+    };
+  }
+
+  function onStatusSinkron(fn) {
+    if (typeof fn === 'function') pendengarSinkron.push(fn);
+  }
+
+  function kabarSinkron() {
+    for (var i = 0; i < pendengarSinkron.length; i++) {
+      try { pendengarSinkron[i](statusSinkron()); } catch (e) {}
+    }
+  }
+
+  // Kirim satu koleksi dan catat hasilnya (berhasil / gagal).
+  function pushDenganStatus(nama) {
+    sinkron.antre++;
+    sinkron.galat = '';
+    kabarSinkron();
+    return Promise.resolve(koleksiTulis(nama, bacaKoleksi(nama))).then(function (ok) {
+      sinkron.antre = Math.max(0, sinkron.antre - 1);
+      sinkron.terakhir = Date.now();
+      if (ok) {
+        sinkron.terkirim++;
+      } else {
+        sinkron.gagal++;
+        sinkron.galat = 'Perubahan "' + nama + '" belum terkirim ke server.';
+      }
+      kabarSinkron();
+      return ok;
+    }, function (e) {
+      sinkron.antre = Math.max(0, sinkron.antre - 1);
+      sinkron.gagal++;
+      sinkron.galat = (e && e.message) || 'Koneksi ke server gagal.';
+      sinkron.terakhir = Date.now();
+      kabarSinkron();
+      return false;
+    });
+  }
+
+  // Kirim ulang semua koleksi yang tersedia (dipakai tombol "Coba lagi").
+  function kirimUlang() {
+    sinkron.gagal = 0;
+    sinkron.galat = '';
+    kabarSinkron();
+    var daftar = koleksiSemua();
+    return daftar.reduce(function (janji, n) {
+      return janji.then(function () { return pushDenganStatus(n); });
+    }, Promise.resolve()).then(function () {
+      if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.hitungRingkasanDariPengguna) {
+        try { LandingStore.hitungRingkasanDariPengguna(); } catch (e) {}
+      }
+      return statusSinkron();
+    });
+  }
+
   function mulaiSinkron() {
     muatDariCloud();
     koleksiSemua().forEach(function (nama) {
@@ -747,13 +799,49 @@ var Cloud = (function () {
           pushTertunda[nama] = true;
           return;
         }
-        koleksiTulis(nama, bacaKoleksi(nama));
-      }, 900));
+        pushDenganStatus(nama);
+      }, 250));
     });
     if (typeof LandingStore !== 'undefined' && LandingStore && LandingStore.subscribe) {
       LandingStore.subscribe(debounce(function () {
         barisSimpan('landing', [{ id: 'config', data: { id: 'config', isi: LandingStore.get() } }]);
-      }, 900));
+      }, 250));
+    }
+  }
+
+  /* ---------- pembaruan otomatis (polling + saat tab aktif) ---------- */
+  var timerPolling = null;
+
+  function muatUlangSekarang() {
+    if (!pullSelesai) return;
+    try { muatDariCloud(); } catch (e) {}
+    kabarSinkron();
+  }
+
+  // Ambil data terbaru setiap `detik` detik dan setiap kali tab kembali
+  // aktif, supaya perubahan dari perangkat lain cepat terlihat.
+  function mulaiPolling(detik) {
+    var t = Math.max(10, Number(detik) || 30);
+    if (timerPolling) clearInterval(timerPolling);
+    timerPolling = setInterval(function () {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      muatUlangSekarang();
+    }, t * 1000);
+    if (typeof document !== 'undefined' && !document.__pollingTerpasang) {
+      document.__pollingTerpasang = true;
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) muatUlangSekarang();
+      });
+    }
+    if (typeof window !== 'undefined' && !window.__pollingFokusTerpasang) {
+      window.__pollingFokusTerpasang = true;
+      window.addEventListener('focus', function () { muatUlangSekarang(); });
+      window.addEventListener('online', function () {
+        sinkron.gagal = 0;
+        sinkron.galat = '';
+        muatUlangSekarang();
+        kirimUlang();
+      });
     }
   }
 
@@ -962,6 +1050,11 @@ var Cloud = (function () {
     koleksiMuat: koleksiMuat,
     koleksiTulis: koleksiTulis,
     koleksiGabung: koleksiGabung,
+    statusSinkron: statusSinkron,
+    onStatusSinkron: onStatusSinkron,
+    kirimUlang: kirimUlang,
+    mulaiPolling: mulaiPolling,
+    muatUlangSekarang: muatUlangSekarang,
     mulaiSinkron: mulaiSinkron,
     migrasiFotoLama: migrasiFotoLama
   };

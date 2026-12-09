@@ -4,6 +4,9 @@ var CONFIG = {
   TAGLINE: 'Pantau kehadiran, fisik, logbook, dan prestasi atlet dalam satu tempat.',
   PREFIX: 'pbts_',
   SESSION_HOURS: 168,
+  // Nomor build aplikasi - ditampilkan kecil di bilah atas supaya versi yang
+  // dipakai tiap perangkat mudah dibandingkan saat menelusuri masalah sinkron.
+  VERSI_APLIKASI: '2026.12.09-1',
   // Membuat akun Pelatih Kepala awal saat penyimpanan masih kosong.
   // Tidak ada lagi data contoh (akun/atlet/demo) yang dibuat otomatis.
   SEED_AWAL: true,

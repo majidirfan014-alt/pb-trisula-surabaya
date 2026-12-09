@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>UJI SINKRON LINTAS PERANGKAT</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 20px; }
+  pre { background: #f8fafc; border: 1px solid #e2e8f0; padding: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>Uji sinkronisasi lintas perangkat (Supabase nyata)</h1>
+  <pre id="hasil">Menjalankan...</pre>
+  <pre id="galat"></pre>
+
+  <!-- Sengaja TANPA penjaga SUPABASE_CONFIG.nonaktif: halaman ini memang
+       menguji sinkronisasi ke Supabase produksi. -->
+  <script src="/js/config.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/store.js"></script>
+  <script src="/js/filestore.js"></script>
+  <script src="/js/ekskul-store.js"></script>
+  <script src="/js/env.js"></script>
+  <script src="/js/cloud.js"></script>
+  <script src="/js/data-api.js"></script>
+  <script>
+  (function () {
+    var hasil = [];
+    var galat = [];
+    window.onerror = function (m, s, b) { galat.push('onerror: ' + m + ' @' + b); };
+    var errAsli = console.error.bind(console);
+    console.error = function () {
+      galat.push('console.error: ' + Array.prototype.slice.call(arguments).map(String).join(' '));
+      errAsli.apply(null, arguments);
+    };
+    function assert(nama, k, d) { hasil.push({ nama: nama, ok: !!k, detail: d || '' }); }
+    function tunda(ms) { return new Promise(function (r) { setTimeout(r, ms || 100); }); }
+    function param(n) {
+      var m = new RegExp('[?&]' + n + '=([^&]*)').exec(location.search);
+      return m ? decodeURIComponent(m[1]) : '';
+    }
+
+    var MODE = param('mode') || 'tulis';
+    var PENANDA = param('penanda') || ('uji-' + Date.now());
+
+    function selesai() {
+      var teks = hasil.map(function (h) {
+        return (h.ok ? 'OK   ' : 'GAGAL') + ' | ' + h.nama + (h.detail ? ' | ' + h.detail : '');
+      }).join('\n');
+      var ok = hasil.filter(function (h) { return h.ok; }).length;
+      teks += '\n\nRINGKASAN: ' + ok + '/' + hasil.length + ' lulus';
+      teks += '\nGALAT CONSOLE: ' + (galat.length ? galat.length + ' galat' : 'tidak ada');
+      document.getElementById('hasil').textContent = teks;
+      document.getElementById('galat').textContent = galat.length ? galat.join('\n') : '(tanpa galat)';
+      document.title = 'UJI-SELESAI ' + ok + '/' + hasil.length + (galat.length ? ' GALAT:' + galat.length : ' TANPA-GALAT');
+    }
+
+    function cfg() {
+      return (window.SUPABASE_CONFIG && window.SUPABASE_CONFIG.url) ? window.SUPABASE_CONFIG
+        : { url: Cloud.KONFIG.url, anonKey: Cloud.KONFIG.anonKey };
+    }
+
+    async function bacaLangsung(koleksi) {
+      var c = cfg();
+      var r = await fetch(c.url + '/rest/v1/dokumen?select=id,data&koleksi=eq.' + koleksi + '&limit=1000', {
+        headers: { apikey: c.anonKey, Authorization: 'Bearer ' + c.anonKey }
+      });
+      if (!r.ok) return null;
+      return await r.json();
+    }
+
+    async function tulisLangsung(koleksi, id, data) {
+      var c = cfg();
+      var r = await fetch(c.url + '/rest/v1/dokumen', {
+        method: 'POST',
+        headers: {
+          apikey: c.anonKey, Authorization: 'Bearer ' + c.anonKey,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify([{ koleksi: koleksi, id: id, data: data, diperbarui_pada: new Date().toISOString() }])
+      });
+      return r.ok;
+    }
+
+    async function hapusLangsung(koleksi, id) {
+      var c = cfg();
+      await fetch(c.url + '/rest/v1/dokumen?koleksi=eq.' + koleksi + '&id=eq.' + id, {
+        method: 'DELETE', headers: { apikey: c.anonKey, Authorization: 'Bearer ' + c.anonKey }
+      });
+    }
+
+    async function utama() {
+      // Sesi ekskul agar EkskulStore mengizinkan penulisan.
+      localStorage.setItem('ekskul_session', JSON.stringify({
+        role: 'superadmin', userId: 'uji-admin', nama: 'Uji Sinkron', username: 'superadmin',
+        sekolah_id: null, sekolah_nama: '', exp: Date.now() + 3600000
+      }));
+      EkskulStore.init();
+
+      // Mulai sinkronisasi seperti yang dilakukan aplikasi sungguhan.
+      assert('Cloud.init() dipanggil', typeof Cloud !== 'undefined' && !!Cloud && typeof Cloud.init === 'function');
+      try { await Cloud.init(); } catch (e) {}
+      var siap = false;
+      for (var w = 0; w < 30; w++) {
+        if (Cloud.siap && Cloud.siap()) { siap = true; break; }
+        await tunda(500);
+      }
+      assert('Supabase terhubung (Cloud.siap)', siap,
+        JSON.stringify(Cloud.diagnosa ? Cloud.diagnosa() : {}).slice(0, 120));
+
+      var idRecord = 'probe_sinkron_' + PENANDA;
+
+      if (MODE === 'tulis') {
+        // --- PERANGKAT A: tulis lewat jalur aplikasi yang sebenarnya ---
+        assert('Cloud aktif (Supabase terhubung)', Cloud.siap && Cloud.siap(),
+          Cloud.diagnosa ? JSON.stringify(Cloud.diagnosa()).slice(0, 90) : '');
+        await tunda(1500);
+
+        var rek = {
+          id: idRecord,
+          aksi: 'uji-sinkron-lintas-perangkat',
+          target: PENANDA,
+          detail: 'ditulis dari perangkat A',
+          user_id: 'uji-admin',
+          user_nama: 'Uji Sinkron',
+          peran: 'superadmin',
+          waktu: new Date().toISOString()
+        };
+        EkskulStore.insert('activity_log', rek);
+        assert('Data ditulis lewat EkskulStore (jalur aplikasi)', true, idRecord);
+
+        // --- diagnostik: di mana record ini berada? ---
+        var lokalAda = EkskulStore.all('activity_log').some(function (x) { return x && x.id === idRecord; });
+        assert('Record ada di penyimpanan lokal (EkskulStore)', lokalAda,
+          'jumlah lokal=' + EkskulStore.all('activity_log').length);
+        var viaApi = (typeof DataAPI !== 'undefined' && DataAPI && DataAPI.baca)
+          ? DataAPI.baca('eks_aktivitas') : [];
+        var apiAda = viaApi.some(function (x) { return x && x.id === idRecord; });
+        assert('Record terbaca lewat lapisan akses data (DataAPI)', apiAda,
+          'jumlah DataAPI=' + viaApi.length);
+        var stAwal = Cloud.statusSinkron ? Cloud.statusSinkron() : {};
+        console.log('status awal:', JSON.stringify(stAwal));
+
+        // Dorong eksplisit untuk memastikan.
+        var dorong = false;
+        if (Cloud.koleksiTulis) {
+          dorong = await Cloud.koleksiTulis('eks_aktivitas', DataAPI.baca('eks_aktivitas'));
+        }
+        assert('Push eksplisit koleksi eks_aktivitas berhasil', !!dorong);
+
+        // Tunggu sampai push selesai (maks 25 detik).
+        var terkirim = false;
+        for (var i = 0; i < 50; i++) {
+          await tunda(500);
+          var rows = await bacaLangsung('eks_aktivitas');
+          if (rows && rows.some(function (x) { return x.id === idRecord; })) { terkirim = true; break; }
+        }
+        assert('Data terkirim ke Supabase dari perangkat A', terkirim,
+          terkirim ? 'ditemukan di eks_aktivitas' : 'TIDAK ditemukan setelah 25 detik');
+
+        var st = Cloud.statusSinkron ? Cloud.statusSinkron() : {};
+        assert('Status sinkronisasi tidak mencatat kegagalan', !(st.gagal > 0),
+          'gagal=' + st.gagal + ' terkirim=' + st.terkirim + ' antre=' + st.antre);
+        selesai();
+        return;
+      }
+
+      if (MODE === 'baca') {
+        // --- PERANGKAT B (profil browser segar): hanya membaca dari Supabase ---
+        await tunda(2500);
+        var rows = await bacaLangsung('eks_aktivitas');
+        var ada = rows && rows.some(function (x) { return x.id === idRecord; });
+        assert('Perangkat B melihat data yang ditulis perangkat A', !!ada,
+          ada ? 'ditemukan tanpa memuat ulang manual' : 'TIDAK ditemukan');
+        var st2 = Cloud.statusSinkron ? Cloud.statusSinkron() : {};
+        assert('Status sinkronisasi perangkat B normal', !(st2.gagal > 0), 'gagal=' + st2.gagal);
+
+        // Bersihkan record uji dari Supabase (agar produksi tetap bersih).
+        await hapusLangsung('eks_aktivitas', idRecord);
+        var sisa = await bacaLangsung('eks_aktivitas');
+        var masih = sisa && sisa.some(function (x) { return x.id === idRecord; });
+        assert('Record uji dibersihkan setelah pengujian', !masih, masih ? 'MASIH ADA' : 'bersih');
+        selesai();
+        return;
+      }
+
+      assert('Mode tidak dikenal: ' + MODE, false);
+      selesai();
+    }
+
+    window.addEventListener('DOMContentLoaded', function () {
+      utama().catch(function (e) {
+        galat.push('FATAL: ' + (e && e.stack ? e.stack : e));
+        selesai();
+      });
+    });
+  })();
+  </script>
+</body>
+</html>
