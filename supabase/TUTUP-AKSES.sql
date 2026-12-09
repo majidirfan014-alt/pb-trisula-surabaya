@@ -119,8 +119,13 @@ create policy d_eks_tulis on public.dokumen for all to authenticated
   with check (koleksi like 'eks\_%' and public.eks_peran_saya() = 'pelatih');
 
 -- ---------- 1d. Landing page (publik) --------------------------------
+-- 'sistem/migrasi_auth' dibuka untuk anon karena harus terbaca SEBELUM
+-- login (dipakai aplikasi untuk menentukan metode login).
 create policy d_publik on public.dokumen for select to anon
-  using (koleksi in ('landing', 'foto_landing'));
+  using (
+    koleksi in ('landing', 'foto_landing')
+    or (koleksi = 'sistem' and id = 'migrasi_auth')
+  );
 
 create policy d_publik_tulis on public.dokumen for insert to anon
   with check (koleksi = 'landing' and id in ('config', 'ringkasan', 'daftar_atlet'));

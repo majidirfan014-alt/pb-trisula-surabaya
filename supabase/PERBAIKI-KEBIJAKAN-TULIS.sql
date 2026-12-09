@@ -105,4 +105,16 @@ create policy d_eks_tulis on public.dokumen for all to authenticated
   using (koleksi like 'eks\_%' and public.eks_peran_saya() = 'pelatih')
   with check (koleksi like 'eks\_%' and public.eks_peran_saya() = 'pelatih');
 
+-- ---------- Penanda migrasi harus terbaca SEBELUM login ---------------
+-- Aplikasi membaca dokumen sistem/migrasi_auth untuk mengetahui apakah
+-- login kini memakai Supabase Auth. Pembacaan itu terjadi SEBELUM pengguna
+-- login, sehingga penanda harus bisa dibaca anon. Hanya baris ber-id
+-- 'migrasi_auth' yang dibuka - bukan seluruh koleksi 'sistem'.
+drop policy if exists d_publik on public.dokumen;
+create policy d_publik on public.dokumen for select to anon
+  using (
+    koleksi in ('landing', 'foto_landing')
+    or (koleksi = 'sistem' and id = 'migrasi_auth')
+  );
+
 select 'kebijakan tulis diperbarui' as hasil, now()::text as pada;

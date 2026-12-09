@@ -161,6 +161,24 @@ var SupabaseAuth = (function () {
     return Promise.resolve(true);
   }
 
+  // Ambil baris profil milik pengguna yang sedang login (dibatasi RLS:
+  // setiap orang hanya bisa membaca profilnya sendiri).
+  // Dipakai untuk menentukan peran bila record akun lama belum ada.
+  var janjiProfil = null;
+  function profilSaya() {
+    if (janjiProfil) return janjiProfil;
+    janjiProfil = segarkan().then(function (t) {
+      if (!t) return null;
+      return panggil('/rest/v1/profil?select=id,username,nama,peran,idatlet,status&limit=1', {
+        method: 'GET', token: t
+      }).then(function (r) {
+        if (!r.ok || !r.data || !r.data.length) return null;
+        return r.data[0];
+      }, function () { return null; });
+    });
+    return janjiProfil;
+  }
+
   // Sesi yang sedang berlaku (untuk ditampilkan di Profil).
   function info() {
     var s = sesi();
@@ -175,6 +193,7 @@ var SupabaseAuth = (function () {
     segarkan: segarkan,
     gantiSandi: gantiSandi,
     sudahLogin: sudahLogin,
+    profilSaya: profilSaya,
     sesi: sesi,
     info: info
   };

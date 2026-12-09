@@ -94,10 +94,18 @@ var Auth = (function () {
 
   // Penanda bahwa akun sudah dimigrasi ke Supabase Auth (ditulis oleh
   // tools/migrasi-auth.js). Selama penanda ini belum ada, aplikasi memakai
-  // login lama (hash lokal) seperti biasa sehingga tidak ada yang terkunci.
+  // login lama (hash lokal) seperti biasa agar tidak ada yang terkunci.
+  // Hasil positif disimpan di localStorage supaya tetap berlaku bila
+  // pembacaan berikutnya gagal (mis. jaringan bermasalah).
   var janjiSudahMigrasi = null;
+  var KUNCI_MIGRASI = 'pbts_auth_sudah_migrasi';
   function sudahMigrasiAuth() {
     if (janjiSudahMigrasi) return janjiSudahMigrasi;
+    try {
+      if (localStorage.getItem(KUNCI_MIGRASI) === '1') {
+        return Promise.resolve(true);
+      }
+    } catch (e) {}
     janjiSudahMigrasi = new Promise(function (resolve) {
       try {
         if (typeof Cloud === 'undefined' || !Cloud || !Cloud.koleksiMuat) { resolve(false); return; }
@@ -105,8 +113,16 @@ var Auth = (function () {
           var ada = (rows || []).some(function (r) {
             return r && String(r.id || '') === 'migrasi_auth';
           });
+          if (ada) {
+            try { localStorage.setItem(KUNCI_MIGRASI, '1'); } catch (e) {}
+          }
           resolve(ada);
-        }, function () { resolve(false); });
+        }, function () {
+          // Gagal membaca: asumsikan sudah dimigrasi (lebih aman - memaksa
+          // Supabase Auth daripada jatuh ke login hash lokal).
+          try { localStorage.setItem(KUNCI_MIGRASI, '1'); } catch (e) {}
+          resolve(true);
+        });
       } catch (e) { resolve(false); }
     });
     return janjiSudahMigrasi;
@@ -132,17 +148,28 @@ var Auth = (function () {
           var user = Store.findOne('users', function (u) {
             return normalizeUsername(u.username) === uname;
           });
-          if (!user) {
-            user = {
-              id: hasil.userId || ('usr_' + uname),
-              nama: uname,
-              username: uname,
-              role: 'pelatih_kepala',
-              status: 'aktif'
-            };
+          if (user) {
+            saveSession(user);
+            return user;
           }
-          saveSession(user);
-          return user;
+          // Akun yang dibuat lewat Supabase Auth tetapi belum punya record
+          // lokal. Peran diambil dari tabel profil (RLS hanya mengizinkan
+          // membaca profil miliknya sendiri). JANGAN memberi hak
+          // superadmin secara otomatis - itu akan membuka akses penuh
+          // untuk siapa pun yang berhasil login.
+          return SupabaseAuth.profilSaya().then(function (p) {
+            var peran = (p && p.peran) ? p.peran : 'atlet';
+            var user = {
+              id: (p && p.id) || hasil.userId || ('usr_' + uname),
+              nama: (p && p.nama) || uname,
+              username: uname,
+              role: peran === 'superadmin' ? 'pelatih_kepala' : peran,
+              id_atlet: (p && p.idatlet) || null,
+              status: (p && p.status) || 'aktif'
+            };
+            saveSession(user);
+            return user;
+          });
         });
       });
     });

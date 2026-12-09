@@ -628,16 +628,26 @@ var EkskulAuth = (function () {
 
   // Penanda bahwa akun sudah dimigrasi ke Supabase Auth (ditulis oleh
   // tools/migrasi-auth.js). Selama belum ada, login ekskul memakai hash
-  // lokal seperti biasa sehingga tidak ada yang terkunci.
+  // lokal seperti biasa sehingga tidak ada yang terkunci. Hasil positif
+  // disimpan di localStorage agar tetap berlaku bila pembacaan gagal.
   var janjiMigrasi = null;
+  var KUNCI_MIGRASI = 'ekskul_auth_sudah_migrasi';
   function sudahMigrasiAuth() {
     if (janjiMigrasi) return janjiMigrasi;
+    try {
+      if (localStorage.getItem(KUNCI_MIGRASI) === '1') return Promise.resolve(true);
+    } catch (e) {}
     janjiMigrasi = new Promise(function (resolve) {
       try {
         if (typeof Cloud === 'undefined' || !Cloud || !Cloud.koleksiMuat) { resolve(false); return; }
         Cloud.koleksiMuat('sistem').then(function (rows) {
-          resolve((rows || []).some(function (r) { return r && String(r.id || '') === 'migrasi_auth'; }));
-        }, function () { resolve(false); });
+          var ada = (rows || []).some(function (r) { return r && String(r.id || '') === 'migrasi_auth'; });
+          if (ada) { try { localStorage.setItem(KUNCI_MIGRASI, '1'); } catch (e) {} }
+          resolve(ada);
+        }, function () {
+          try { localStorage.setItem(KUNCI_MIGRASI, '1'); } catch (e) {}
+          resolve(true);
+        });
       } catch (e) { resolve(false); }
     });
     return janjiMigrasi;
@@ -657,7 +667,26 @@ var EkskulAuth = (function () {
           throw new Error('Modul autentikasi tidak tersedia. Muat ulang halaman.');
         }
         return SupabaseAuth.login(uname, password).then(function () {
-          return loginLama(uname, password);
+          return loginLama(uname, password).catch(function (err) {
+            // Belum ada record ekskul lokal (mis. akun Superadmin yang dibuat
+            // lewat Supabase Auth). Bentuk sesi dari tabel profil. Hanya
+            // pengguna yang profilnya berperan superadmin yang diberi akses
+            // penuh - tidak otomatis untuk siapa pun yang berhasil login.
+            return SupabaseAuth.profilSaya().then(function (p) {
+              var peran = (p && p.peran) ? p.peran : '';
+              if (peran === 'superadmin' || peran === 'pelatih_kepala') {
+                return saveSession({
+                  role: 'superadmin',
+                  userId: (p && p.id) || uname,
+                  nama: (p && p.nama) || uname,
+                  username: uname,
+                  sekolah_id: null,
+                  sekolah_nama: ''
+                });
+              }
+              throw err;
+            });
+          });
         });
       });
     });
