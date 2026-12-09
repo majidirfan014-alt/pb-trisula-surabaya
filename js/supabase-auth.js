@@ -161,19 +161,27 @@ var SupabaseAuth = (function () {
     return Promise.resolve(true);
   }
 
-  // Ambil baris profil milik pengguna yang sedang login (dibatasi RLS:
-  // setiap orang hanya bisa membaca profilnya sendiri).
-  // Dipakai untuk menentukan peran bila record akun lama belum ada.
+  // Ambil baris profil milik pengguna yang SEDANG LOGIN.
+  //
+  // PENTING: disaring berdasarkan user id milik sesi sendiri. Tanpa filter
+  // ini, Superadmin/Asisten (yang memang boleh membaca profil orang lain)
+  // akan menerima baris pertama yang kebetulan ada - bisa jadi akun orang
+  // lain sehingga identitas dan perannya tertukar.
   var janjiProfil = null;
   function profilSaya() {
     if (janjiProfil) return janjiProfil;
     janjiProfil = segarkan().then(function (t) {
       if (!t) return null;
-      return panggil('/rest/v1/profil?select=id,username,nama,peran,idatlet,status&limit=1', {
+      var s = sesi();
+      var uid = (s && s.user && s.user.id) ? String(s.user.id) : '';
+      if (!uid) return null;
+      return panggil('/rest/v1/profil?select=id,username,nama,peran,idatlet,status&limit=1&userid=eq.' + encodeURIComponent(uid), {
         method: 'GET', token: t
       }).then(function (r) {
         if (!r.ok || !r.data || !r.data.length) return null;
-        return r.data[0];
+        var p = r.data[0];
+        // Pastikan memang profil miliknya sendiri.
+        return (p && String(p.id || '') && p.username) ? p : null;
       }, function () { return null; });
     });
     return janjiProfil;
