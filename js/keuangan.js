@@ -1157,7 +1157,6 @@ var Keuangan = (function () {
     badgeIuran: badgeIuran,
     statistik: statistik,
     statistikAtlet: statistikAtlet,
-    muatDataDummy: muatDataDummy,
     hapusDataDummy: hapusDataDummy,
     terimaPembayaran: terimaPembayaran,
     tolakPembayaran: tolakPembayaran,
