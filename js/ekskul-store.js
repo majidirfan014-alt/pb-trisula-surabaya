@@ -626,7 +626,44 @@ var EkskulAuth = (function () {
     });
   }
 
+  // Penanda bahwa akun sudah dimigrasi ke Supabase Auth (ditulis oleh
+  // tools/migrasi-auth.js). Selama belum ada, login ekskul memakai hash
+  // lokal seperti biasa sehingga tidak ada yang terkunci.
+  var janjiMigrasi = null;
+  function sudahMigrasiAuth() {
+    if (janjiMigrasi) return janjiMigrasi;
+    janjiMigrasi = new Promise(function (resolve) {
+      try {
+        if (typeof Cloud === 'undefined' || !Cloud || !Cloud.koleksiMuat) { resolve(false); return; }
+        Cloud.koleksiMuat('sistem').then(function (rows) {
+          resolve((rows || []).some(function (r) { return r && String(r.id || '') === 'migrasi_auth'; }));
+        }, function () { resolve(false); });
+      } catch (e) { resolve(false); }
+    });
+    return janjiMigrasi;
+  }
+
   function login(username, password) {
+    var uname = normalizeUsername(username);
+    if (!uname || !password) {
+      return Promise.reject(new Error('Nama pengguna dan kata sandi wajib diisi.'));
+    }
+    return EkskulStore.init().then(function () {
+      return sudahMigrasiAuth().then(function (pindah) {
+        if (!pindah) return loginLama(uname, password);
+        // Sudah dimigrasi: login lewat Supabase Auth agar mendapat JWT
+        // yang dipakai Row Level Security membedakan hak akses.
+        if (typeof SupabaseAuth === 'undefined' || !SupabaseAuth || !SupabaseAuth.login) {
+          throw new Error('Modul autentikasi tidak tersedia. Muat ulang halaman.');
+        }
+        return SupabaseAuth.login(uname, password).then(function () {
+          return loginLama(uname, password);
+        });
+      });
+    });
+  }
+
+  function loginLama(username, password) {
     var uname = normalizeUsername(username);
     if (!uname || !password) {
       return Promise.reject(new Error('Nama pengguna dan kata sandi wajib diisi.'));
