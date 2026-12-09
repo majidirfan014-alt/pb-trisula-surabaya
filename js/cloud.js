@@ -74,11 +74,20 @@ var Cloud = (function () {
   }
 
   function header(auth) {
+    // Bila pengguna sudah login lewat Supabase Auth, sertakan JWT-nya agar
+    // Row Level Security dapat membedakan peran. Bila belum, tetap memakai
+    // anon key seperti biasa (halaman publik & sebelum migrasi auth).
+    var jwt = '';
+    try {
+      if (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && typeof SupabaseAuth.token === 'function') {
+        jwt = SupabaseAuth.token() || '';
+      }
+    } catch (e) {}
     var h = {
       'apikey': KONFIG.anonKey || '',
       'Content-Type': 'application/json'
     };
-    if (auth !== false) h['Authorization'] = 'Bearer ' + (KONFIG.anonKey || '');
+    if (auth !== false) h['Authorization'] = 'Bearer ' + (jwt || KONFIG.anonKey || '');
     return h;
   }
 
@@ -111,7 +120,13 @@ var Cloud = (function () {
   }
 
   function init() {
-    return muatSdk().then(function (ok) {
+    // Perbarui token Supabase Auth bila pengguna sudah login, lalu sinkron.
+    var siapkan = (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && SupabaseAuth.segarkan)
+      ? Promise.resolve(SupabaseAuth.segarkan()).catch(function () { return null; })
+      : Promise.resolve(null);
+    return siapkan.then(function () {
+      return muatSdk();
+    }).then(function (ok) {
       if (ok && !sudahSinkron) {
         sudahSinkron = true;
         mulaiSinkron();

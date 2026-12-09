@@ -92,6 +92,26 @@ var Auth = (function () {
     return user;
   }
 
+  // Penanda bahwa akun sudah dimigrasi ke Supabase Auth (ditulis oleh
+  // tools/migrasi-auth.js). Selama penanda ini belum ada, aplikasi memakai
+  // login lama (hash lokal) seperti biasa sehingga tidak ada yang terkunci.
+  var janjiSudahMigrasi = null;
+  function sudahMigrasiAuth() {
+    if (janjiSudahMigrasi) return janjiSudahMigrasi;
+    janjiSudahMigrasi = new Promise(function (resolve) {
+      try {
+        if (typeof Cloud === 'undefined' || !Cloud || !Cloud.koleksiMuat) { resolve(false); return; }
+        Cloud.koleksiMuat('sistem').then(function (rows) {
+          var ada = (rows || []).some(function (r) {
+            return r && String(r.id || '') === 'migrasi_auth';
+          });
+          resolve(ada);
+        }, function () { resolve(false); });
+      } catch (e) { resolve(false); }
+    });
+    return janjiSudahMigrasi;
+  }
+
   function login(username, password) {
     return Store.init().then(function () {
       // Migrasi akun admin lama dijalankan dulu agar login superadmin
@@ -102,33 +122,61 @@ var Auth = (function () {
       if (!uname || !password) {
         throw new Error('Nama pengguna dan kata sandi wajib diisi.');
       }
-      var user = Store.findOne('users', function (u) {
-        return normalizeUsername(u.username) === uname;
+      return sudahMigrasiAuth().then(function (pindah) {
+        if (!pindah) return loginLama(uname, password);
+        // Sudah dimigrasi: login HANYA lewat Supabase Auth.
+        if (typeof SupabaseAuth === 'undefined' || !SupabaseAuth || !SupabaseAuth.login) {
+          throw new Error('Modul autentikasi tidak tersedia. Muat ulang halaman.');
+        }
+        return SupabaseAuth.login(uname, password).then(function (hasil) {
+          var user = Store.findOne('users', function (u) {
+            return normalizeUsername(u.username) === uname;
+          });
+          if (!user) {
+            user = {
+              id: hasil.userId || ('usr_' + uname),
+              nama: uname,
+              username: uname,
+              role: 'pelatih_kepala',
+              status: 'aktif'
+            };
+          }
+          saveSession(user);
+          return user;
+        });
       });
-      if (!user) {
+    });
+  }
+
+  // Login lama (hash SHA-256 di penyimpanan lokal) - dipakai selama
+  // migrasi ke Supabase Auth belum dijalankan.
+  function loginLama(uname, password) {
+    var user = Store.findOne('users', function (u) {
+      return normalizeUsername(u.username) === uname;
+    });
+    if (!user) {
+      throw new Error('ID/nama pengguna atau kata sandi salah.');
+    }
+    if (user.status === 'nonaktif') {
+      throw new Error('Akun Anda dinonaktifkan. Hubungi pelatih kepala.');
+    }
+    // Akun yang belum memiliki kata sandi (hasil seed/migrasi) diarahkan ke
+    // alur "Atur kata sandi baru" alih-alih ditolak.
+    if (user.sandi_belum_diatur || !user.password_hash) {
+      return {
+        perluAturSandi: true,
+        userId: user.id,
+        nama: user.nama,
+        username: user.username,
+        role: user.role
+      };
+    }
+    return hashPassword(password, user.password_salt).then(function (hash) {
+      if (hash !== user.password_hash) {
         throw new Error('ID/nama pengguna atau kata sandi salah.');
       }
-      if (user.status === 'nonaktif') {
-        throw new Error('Akun Anda dinonaktifkan. Hubungi pelatih kepala.');
-      }
-      // Akun yang belum memiliki kata sandi (hasil seed/migrasi) diarahkan ke
-      // alur "Atur kata sandi baru" alih-alih ditolak.
-      if (user.sandi_belum_diatur || !user.password_hash) {
-        return {
-          perluAturSandi: true,
-          userId: user.id,
-          nama: user.nama,
-          username: user.username,
-          role: user.role
-        };
-      }
-      return hashPassword(password, user.password_salt).then(function (hash) {
-        if (hash !== user.password_hash) {
-          throw new Error('ID/nama pengguna atau kata sandi salah.');
-        }
-        saveSession(user);
-        return user;
-      });
+      saveSession(user);
+      return user;
     });
   }
 
