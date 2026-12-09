@@ -72,7 +72,7 @@ function kataSandiAcak() {
   const URL = String(env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const KUNCI = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!URL) fail('SUPABASE_URL belum diisi.');
-  if (!KUNCI) {
+  if (!KUNCI || KUNCI.length < 12) {
     fail([
       'SUPABASE_SERVICE_ROLE_KEY belum diisi.',
       '',
@@ -83,15 +83,28 @@ function kataSandiAcak() {
       '  2. Atau taruh di berkas .env.local (sudah di-gitignore):',
       '       SUPABASE_SERVICE_ROLE_KEY=isi-kuncinya',
       '',
-      'Kunci ada di: Supabase Dashboard -> Settings -> API -> service_role (secret)',
+      'Kunci ada di: Supabase Dashboard -> Settings -> API -> bagian "Secret keys"',
       'JANGAN menaruh kunci ini di chat, di repository, atau di berkas yang di-commit.'
     ].join('\n'));
   }
-  if (/^(sb_publishable_|sb_secret_)?$/.test(KUNCI) || KUNCI.length < 40) {
-    fail('SUPABASE_SERVICE_ROLE_KEY tampaknya tidak valid (terlalu pendek).');
+  // Tolak nilai contoh & kunci yang salah.
+  if (/^isi-kunci/i.test(KUNCI) || KUNCI.indexOf('isi-kunci') !== -1) {
+    fail('SUPABASE_SERVICE_ROLE_KEY masih berisi teks contoh "' + KUNCI + '". Ganti dengan kunci asli.');
   }
-  if (!/sb_secret_|^eyJ/.test(KUNCI)) {
-    console.log('PERINGATAN: kunci tidak berbentuk sb_secret_/JWT. Melanjutkan...\n');
+  if (KUNCI.indexOf('sb_publishable_') === 0) {
+    fail([
+      'SUPABASE_SERVICE_ROLE_KEY yang Anda isi adalah kunci PUBLIK (sb_publishable_...).',
+      'Kunci itu tidak punya izin membuat akun pengguna.',
+      '',
+      'Salin kunci dari bagian "Secret keys" (berawalan sb_secret_), bukan "Publishable key".'
+    ].join('\n'));
+  }
+  if (KUNCI.indexOf('sb_secret_') === 0) {
+    console.log('Kunci   : sb_secret_... (Secret key Supabase) - bentuknya benar.');
+  } else if (KUNCI.indexOf('eyJ') === 0) {
+    console.log('Kunci   : JWT (service_role lama) - bentuknya benar.');
+  } else {
+    console.log('PERINGATAN: format kunci tidak dikenal. Melanjutkan...\n');
   }
 
   const H = {
@@ -164,10 +177,13 @@ function kataSandiAcak() {
   }
 
   // ---- 2. Cek ketersediaan tabel profil --------------------------------
-  const qProfil = await rest('GET', 'profil?select=id,userId,username&limit=1000');
+  // CATATAN: nama kolom campuran huruf besar/kecil (userId, idAtlet, ...)
+  // dilipat Postgres menjadi huruf kecil, jadi lewat REST harus ditulis
+  // huruf kecil semua (userid, idatlet, sandibelumdiatur, dst.).
+  const qProfil = await rest('GET', 'profil?select=id,userid,username&limit=1000');
   const profilAda = {};
   if (qProfil.ok) (qProfil.data || []).forEach(p => { profilAda[String(p.username || '').toLowerCase()] = p; });
-  else console.log('\nPERINGATAN: tabel profil tidak bisa dibaca (' + qProfil.status + ').');
+  else console.log('\nPERINGATAN: tabel profil tidak bisa dibaca (' + qProfil.status + ') ' + JSON.stringify(qProfil.data).slice(0, 120));
 
   // ---- 3. Buat akun Auth + tautkan ------------------------------------
   const hasil = [];
@@ -220,16 +236,16 @@ function kataSandiAcak() {
       if (a.sumber === 'pbts_users') {
         const isi = {
           id: a.idRecord,
-          userId: uid,
+          userid: uid,
           username: a.username,
           nama: a.nama,
           peran: ['superadmin', 'asisten', 'atlet'].indexOf(a.peran) !== -1 ? a.peran : 'atlet',
-          idAtlet: a.idAtlet,
+          idatlet: a.idAtlet,
           status: a.status,
-          sandiBelumDiatur: status === 'dibuat',
-          diinputOleh: { oleh: 'migrasi-auth', dari: a.sumber },
-          dibuatPada: new Date().toISOString(),
-          diperbaruiPada: new Date().toISOString()
+          sandibelumdiatur: status === 'dibuat',
+          diinputoleh: { oleh: 'migrasi-auth', dari: a.sumber },
+          dibuatpada: new Date().toISOString(),
+          diperbaruipada: new Date().toISOString()
         };
         const up = await rest('POST', 'profil?on_conflict=id', [isi]);
         detail += up.ok ? ', profil tertaut' : ', profil GAGAL (HTTP ' + up.status + ')';
@@ -254,8 +270,17 @@ function kataSandiAcak() {
   const tgl = new Date().toISOString().slice(0, 10);
   const folder = path.join(ROOT, 'backup');
   fs.mkdirSync(folder, { recursive: true });
-  const filePw = path.join(folder, 'kata-sandi-sekali-pakai-' + tgl + '.txt');
-  const isiFile = [
+  const filePw = (function () {
+    // Jangan pernah menimpa berkas kata sandi yang sudah ada.
+    var dasar = path.join(folder, 'kata-sandi-sekali-pakai-' + tgl);
+    var kandidat = dasar + '.txt';
+    var n = 1;
+    while (fs.existsSync(kandidat)) {
+      kandidat = dasar + '-' + n + '.txt';
+      n++;
+    }
+    return kandidat;
+  })();  const isiFile = [
     'KATA SANDI SEKALI PAKAI - ' + new Date().toISOString(),
     'Sumber: tools/migrasi-auth.js',
     '',
@@ -273,7 +298,12 @@ function kataSandiAcak() {
   ].join('\n');
   fs.writeFileSync(filePw, isiFile, 'utf8');
 
-  // ---- 5. Tulis penanda bahwa migrasi sudah dijalankan -----------------
+  // ---- 5. Hitung ringkasan --------------------------------------------
+  const dibuat = hasil.filter(h => h.status === 'dibuat').length;
+  const sudah = hasil.filter(h => h.status === 'sudah ada').length;
+  const gagal = hasil.filter(h => h.status === 'GAGAL').length;
+
+  // ---- 6. Tulis penanda bahwa migrasi sudah dijalankan -----------------
   // Dipakai aplikasi untuk mengetahui bahwa login kini HANYA lewat
   // Supabase Auth (tanpa fallback ke hash lokal).
   const tanda = await rest('POST', 'dokumen?on_conflict=koleksi,id', [{
@@ -285,12 +315,9 @@ function kataSandiAcak() {
     },
     diperbarui_pada: new Date().toISOString()
   }]);
-  console.log('Penanda migrasi_auth        : ' + (tanda.ok ? 'tersimpan' : 'GAGAL (HTTP ' + tanda.status + ')'));
+  console.log('Penanda migrasi_auth        : ' + (tanda.ok ? 'tersimpan' : 'GAGAL (HTTP ' + tanda.status + ' ' + JSON.stringify(tanda.data).slice(0, 90) + ')'));
 
-  // ---- 6. Ringkasan ----------------------------------------------------
-  const dibuat = hasil.filter(h => h.status === 'dibuat').length;
-  const sudah = hasil.filter(h => h.status === 'sudah ada').length;
-  const gagal = hasil.filter(h => h.status === 'GAGAL').length;
+  // ---- 7. Ringkasan ----------------------------------------------------
   console.log('');
   console.log('=== RINGKASAN ===');
   console.log('  Akun Auth baru dibuat : ' + dibuat);
