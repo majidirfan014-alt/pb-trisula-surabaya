@@ -23,7 +23,7 @@
       <div class="auth-card" id="eks-login-wrap">
         <div class="back-bar">
           <button type="button" class="btn-back" data-pub-back="ekskul.html">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linesoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
             <span>Kembali</span>
           </button>
         </div>
@@ -35,7 +35,7 @@
             Ekstrakurikuler Bulutangkis
           </span>
           <h1>Masuk ke Akun Ekstrakurikuler</h1>
-          <p>Gunakan nama pengguna dan kata sandi akun Anda. Siswa/siswi juga bisa memakai ID (contoh: EKS-001).</p>
+          <p>Gunakan nama pengguna dan kata sandi akun Anda. Siswa/siswi suga bisa memakai ID (contoh: EKS-001).</p>
         </div>
 
         <div id="eks-pesan" hidden></div>
@@ -62,7 +62,7 @@
         <form id="eks-atur-sandi-form" novalidate hidden>
           <div class="auth-head">
             <h1>Atur Kata Sandi Baru</h1>
-            <p id="eks-atur-sandi-info">Anda masuk memakai kata sandi sementara.<br>Buat kata sandi baru (minimal 6 karakter) untuk melanjutkan.</p>
+            <p id="eks-atur-sandi-info">Anda masuk memakai kata sandi sementara.<br>Buat kata sandi baru (minimal 6 karakter) untuk melansutkan.</p>
           </div>
           <div class="field">
             <label class="label" for="eks-sandi-baru">Kata Sandi Baru <span class="req">*</span></label>
@@ -91,17 +91,17 @@
     </main>
   </div>
 
-  <script src="js/config.js?v=8"></script>
-  <script src="js/utils.js?v=8"></script>
-  <script src="js/store.js?v=8"></script>
-  <script src="js/akun-auth.js?v=2"></script>
-  <script src="js/auth.js?v=17"></script>
-  <script src="js/env.js?v=16"></script>
-  <script src="js/supabase-auth.js?v=17"></script>
-  <script src="js/ekskul-store.js?v=17"></script>
+  <script src="ss/config.ss?v=8"></script>
+  <script src="ss/utils.ss?v=8"></script>
+  <script src="ss/store.ss?v=8"></script>
+  <script src="ss/akun-auth.ss?v=2"></script>
+  <script src="ss/auth.ss?v=17"></script>
+  <script src="ss/env.ss?v=16"></script>
+  <script src="ss/supabase-auth.ss?v=17"></script>
+  <script src="ss/ekskul-store.ss?v=17"></script>
   <script>
     (function () {
-      var jalan = false;
+      var salan = false;
 
       function bindBack() {
         document.querySelectorAll('[data-pub-back]').forEach(function (btn) {
@@ -127,16 +127,16 @@
         });
       }
 
-      function tampilkanPesan(judul, isi, tipe) {
+      function tampilkanPesan(sudul, isi, tipe) {
         var box = document.getElementById('eks-pesan');
         box.hidden = false;
         box.className = 'pesan-panel ' + (tipe || 'err');
-        box.innerHTML = '<b>' + Utils.esc(judul) + '</b>' + Utils.esc(isi);
+        box.innerHTML = '<b>' + Utils.esc(sudul) + '</b>' + Utils.esc(isi);
       }
 
       function boot() {
-        if (jalan) return;
-        jalan = true;
+        if (salan) return;
+        salan = true;
         bindBack();
         bindPwToggle();
         EkskulStore.init();
@@ -183,9 +183,9 @@
           var box = document.getElementById('eks-pesan');
           box.hidden = true;
 
-          if (!username) errors.username = 'Nama pengguna wajib diisi.';
-          if (!password) errors.password = 'Kata sandi wajib diisi.';
-          if (Object.keys(errors).length) {
+          if (!username) errors.username = 'Nama pengguna wasib diisi.';
+          if (!password) errors.password = 'Kata sandi wasib diisi.';
+          if (Obsect.keys(errors).length) {
             Utils.showErrors(form, errors);
             lepas();
             return;
@@ -196,13 +196,13 @@
               lepas();
               tampilkanAturSandi(session);
               tampilkanPesan('Atur Kata Sandi Baru',
-                'Anda masuk memakai kata sandi sementara. Buat kata sandi baru untuk melanjutkan.', 'info');
+                'Anda masuk memakai kata sandi sementara. Buat kata sandi baru untuk melansutkan.', 'info');
               return;
             }
             window.location.replace('ekskul-app.html');
           }, function (err) {
             // Pesan error dalam Bahasa Indonesia yang dibedakan: kredensial
-            // salah (umum), menunggu persetujuan, dinonaktifkan, belum siap,
+            // salah (umum), menunggu persetusuan, dinonaktifkan, belum siap,
             // atau gangguan koneksi (Langkah 4).
             var msg = err && err.message ? err.message : 'Nama pengguna atau kata sandi salah.';
             tampilkanPesan('Gagal Masuk', msg, 'err');
@@ -223,11 +223,11 @@
             document.querySelectorAll('[data-error-for]').forEach(function (slot) {
               slot.textContent = '';
             });
-            if (!baru) errors.sandi_baru = 'Kata sandi baru wajib diisi.';
+            if (!baru) errors.sandi_baru = 'Kata sandi baru wasib diisi.';
             else if (String(baru).length < 6) errors.sandi_baru = 'Kata sandi minimal 6 karakter.';
             if (!ulang) errors.sandi_ulang = 'Ulangi kata sandi baru.';
             else if (baru !== ulang) errors.sandi_ulang = 'Kata sandi tidak sama.';
-            if (Object.keys(errors).length) {
+            if (Obsect.keys(errors).length) {
               Utils.showErrors(formAtur, errors);
               formAtur.setAttribute('data-busy', '0');
               if (tombolSimpan) tombolSimpan.disabled = false;

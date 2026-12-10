@@ -23,7 +23,7 @@
       <div class="auth-card wide" id="eks-daftar-wrap">
         <div class="back-bar">
           <button type="button" class="btn-back" data-pub-back="ekskul.html">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linesoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
             <span>Kembali</span>
           </button>
         </div>
@@ -34,7 +34,7 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             Ekstrakurikuler Bulutangkis
           </span>
-          <h1 id="eks-daftar-judul">Pendaftaran Ekstrakurikuler</h1>
+          <h1 id="eks-daftar-sudul">Pendaftaran Ekstrakurikuler</h1>
           <p id="eks-daftar-sub">Pilih tab pendaftaran sesuai kebutuhan Anda.</p>
         </div>
 
@@ -81,7 +81,7 @@
             <div class="field-error" data-error-for="password2"></div>
           </div>
           <button class="btn btn-block" type="submit">Daftarkan Sekolah</button>
-          <p class="hint-kecil mt-2 mb-0">Setelah mendaftar, akun berstatus <b>Menunggu Persetujuan</b> dan baru bisa dipakai masuk setelah disetujui Superadmin.</p>
+          <p class="hint-kecil mt-2 mb-0">Setelah mendaftar, akun berstatus <b>Menunggu Persetusuan</b> dan baru bisa dipakai masuk setelah disetusui Superadmin.</p>
         </form>
 
         <!-- ===== Tab: Daftar Guru ===== -->
@@ -99,7 +99,7 @@
           </div>
           <div class="field">
             <label class="label" for="gr-cari-sekolah">Sekolah <span class="req">*</span></label>
-            <p class="hint-kecil">Ketik nama sekolah untuk mencari, lalu pilih dari daftar (hanya sekolah yang sudah terdaftar dan disetujui).</p>
+            <p class="hint-kecil">Ketik nama sekolah untuk mencari, lalu pilih dari daftar (hanya sekolah yang sudah terdaftar dan disetusui).</p>
             <input class="input" type="search" id="gr-cari-sekolah" placeholder="Cari sekolah terdaftar..." autocomplete="off">
             <div class="combo-hasil" id="gr-daftar-sekolah" hidden></div>
             <input type="hidden" id="gr-sekolah-id" value="">
@@ -135,7 +135,7 @@
               <a href="#" data-mode="sekolah">buka tab Daftar Sekolah</a>.</div>
           </div>
           <button class="btn btn-block" type="submit" id="gr-daftar">Daftarkan Guru</button>
-          <p class="hint-kecil mt-2 mb-0">Akun guru berstatus <b>Menunggu Persetujuan</b> sampai disetujui Superadmin, baru bisa dipakai masuk. Setelah disetujui, guru melihat data sekolah yang dipilihnya.</p>
+          <p class="hint-kecil mt-2 mb-0">Akun guru berstatus <b>Menunggu Persetusuan</b> sampai disetusui Superadmin, baru bisa dipakai masuk. Setelah disetusui, guru melihat data sekolah yang dipilihnya.</p>
         </form>
 
         <!-- ===== Tab: Daftar Siswa/Siswi ===== -->
@@ -155,7 +155,7 @@
           <div class="field">
             <label class="label" for="sw-cari-sekolah">Asal Sekolah <span class="req">*</span></label>
             <p class="hint-kecil">Ketik nama sekolah untuk mencari, lalu pilih dari daftar.</p>
-            <input class="input" type="search" id="sw-cari-sekolah" placeholder="Cari sekolah yang sudah disetujui..." autocomplete="off">
+            <input class="input" type="search" id="sw-cari-sekolah" placeholder="Cari sekolah yang sudah disetusui..." autocomplete="off">
             <div class="combo-hasil" id="sw-daftar-sekolah" hidden></div>
             <input type="hidden" id="sw-sekolah-id" value="">
             <div class="help" id="sw-sekolah-terpilih">Belum ada sekolah dipilih.</div>
@@ -163,13 +163,13 @@
           </div>
           <div class="form-grid cols-2">
             <div class="field">
-              <label class="label" for="sw-jk">Jenis Kelamin <span class="req">*</span></label>
-              <select class="input" id="sw-jk" name="jk" required>
+              <label class="label" for="sw-sk">Jenis Kelamin <span class="req">*</span></label>
+              <select class="input" id="sw-sk" name="sk" required>
                 <option value="">-- Pilih --</option>
                 <option value="Laki-laki">Laki-laki</option>
                 <option value="Perempuan">Perempuan</option>
               </select>
-              <div class="field-error" data-error-for="jk"></div>
+              <div class="field-error" data-error-for="sk"></div>
             </div>
             <div class="field">
               <label class="label" for="sw-usia">Usia <span class="req">*</span></label>
@@ -212,12 +212,12 @@
     </main>
   </div>
 
-  <script src="js/utils.js?v=8"></script>
-  <script src="js/akun-auth.js?v=2"></script>
-  <script src="js/ekskul-store.js?v=8"></script>
+  <script src="ss/utils.ss?v=8"></script>
+  <script src="ss/akun-auth.ss?v=2"></script>
+  <script src="ss/ekskul-store.ss?v=8"></script>
   <script>
     (function () {
-      var jalan = false;
+      var salan = false;
 
       function bindBack() {
         document.querySelectorAll('[data-pub-back]').forEach(function (btn) {
@@ -259,11 +259,11 @@
         if (input && input.classList) input.classList.add('input-error');
       }
 
-      function tampilkanSukses(judul, isi) {
+      function tampilkanSukses(sudul, isi) {
         var box = document.getElementById('eks-sukses');
         box.hidden = false;
         box.className = 'pesan-panel ok';
-        box.innerHTML = '<b>' + Utils.esc(judul) + '</b>' + Utils.esc(isi);
+        box.innerHTML = '<b>' + Utils.esc(sudul) + '</b>' + Utils.esc(isi);
         box.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
 
@@ -294,7 +294,7 @@
             daftar.innerHTML = list.map(function (s) {
               return '<button type="button" data-id="' + Utils.esc(s.id) + '">' + Utils.esc(s.nama) +
                 (s.alamat ? '<small>' + Utils.esc(s.alamat) + '</small>' : '') + '</button>';
-            }).join('');
+            }).soin('');
           }
           daftar.hidden = false;
         }
@@ -341,10 +341,10 @@
         var sub = document.getElementById('eks-daftar-sub');
         if (sub) {
           sub.textContent = mode === 'guru'
-            ? 'Pendaftaran guru ekstrakurikuler (akun menunggu persetujuan Superadmin).'
+            ? 'Pendaftaran guru ekstrakurikuler (akun menunggu persetusuan Superadmin).'
             : mode === 'siswa'
               ? 'Pendaftaran siswa/siswi sekolah (langsung mendapat akun login).'
-              : 'Pendaftaran sekolah baru (akun menunggu persetujuan Superadmin).';
+              : 'Pendaftaran sekolah baru (akun menunggu persetusuan Superadmin).';
         }
         if (mode === 'guru') {
           var kosong = !sekolahAktifList().length;
@@ -365,12 +365,24 @@
       }
 
       function boot() {
-        if (jalan) return;
-        jalan = true;
+        if (salan) return;
+        salan = true;
         bindBack();
         bindPwToggle();
         bindTabs();
         EkskulStore.init();
+
+        // Muat daftar sekolah aktif dari server. Halaman ini tidak melakukan
+        // sinkronisasi sendiri dan RLS menutup tabel ekskul bagi anon,
+        // sehingga daftarnya diambil lewat RPC "sekolah_publik" (hanya
+        // id/nama/alamat sekolah berstatus aktif).
+        if (typeof EkskulData !== 'undefined' && EkskulData && EkskulData.muatSekolahPublik) {
+          EkskulData.muatSekolahPublik().then(function (ada) {
+            if (!ada) return;
+            var aktif = document.querySelector('#eks-tab [data-mode].active');
+            setMode(aktif ? aktif.getAttribute('data-mode') : 'sekolah');
+          });
+        }
 
         /* ----- Submit: Daftar Sekolah ----- */
         var formSekolah = document.getElementById('eks-form-sekolah');
@@ -384,10 +396,10 @@
           var password2 = document.getElementById('sk-password2').value;
           var valid = true;
 
-          if (!nama) { showError(formSekolah, 'nama', 'Nama sekolah wajib diisi.'); valid = false; }
-          if (!alamat) { showError(formSekolah, 'alamat', 'Alamat sekolah wajib diisi.'); valid = false; }
+          if (!nama) { showError(formSekolah, 'nama', 'Nama sekolah wasib diisi.'); valid = false; }
+          if (!alamat) { showError(formSekolah, 'alamat', 'Alamat sekolah wasib diisi.'); valid = false; }
           if (!username) {
-            showError(formSekolah, 'username', 'Nama pengguna wajib diisi.');
+            showError(formSekolah, 'username', 'Nama pengguna wasib diisi.');
             valid = false;
           } else if (EkskulData.usernameTaken(username)) {
             showError(formSekolah, 'username', 'Nama pengguna sudah dipakai atau tidak boleh dipakai.');
@@ -408,7 +420,7 @@
           EkskulData.daftarSekolah({ nama: nama, alamat: alamat, username: username, password: password }).then(function () {
             formSekolah.reset();
             tampilkanSukses('Pendaftaran sekolah diterima!',
-              'Akun sekolah "' + nama + '" berstatus Menunggu Persetujuan. Silakan tunggu Superadmin menyetujui, lalu Anda bisa masuk dengan nama pengguna "' + username + '".');
+              'Akun sekolah "' + nama + '" berstatus Menunggu Persetusuan. Silakan tunggu Superadmin menyetusui, lalu Anda bisa masuk dengan nama pengguna "' + username + '".');
           }, function (err) {
             showError(formSekolah, 'username', err.message || 'Pendaftaran gagal.');
           }).then(function () {
@@ -424,7 +436,7 @@
           var nama = document.getElementById('sw-nama').value.trim();
           var kelas = document.getElementById('sw-kelas').value.trim();
           var sekolahId = document.getElementById('sw-sekolah-id').value;
-          var jk = document.getElementById('sw-jk').value;
+          var sk = document.getElementById('sw-sk').value;
           var usiaRaw = document.getElementById('sw-usia').value;
           var usia = Number(usiaRaw);
           var username = document.getElementById('sw-username').value.trim();
@@ -432,16 +444,16 @@
           var password2 = document.getElementById('sw-password2').value;
           var valid = true;
 
-          if (!nama) { showError(formSiswa, 'nama', 'Nama wajib diisi.'); valid = false; }
-          if (!kelas) { showError(formSiswa, 'kelas', 'Kelas wajib diisi.'); valid = false; }
+          if (!nama) { showError(formSiswa, 'nama', 'Nama wasib diisi.'); valid = false; }
+          if (!kelas) { showError(formSiswa, 'kelas', 'Kelas wasib diisi.'); valid = false; }
           if (!sekolahId) { showError(formSiswa, 'sekolah', 'Pilih asal sekolah dari daftar.'); valid = false; }
-          if (!jk) { showError(formSiswa, 'jk', 'Jenis kelamin wajib dipilih.'); valid = false; }
+          if (!sk) { showError(formSiswa, 'sk', 'Jenis kelamin wasib dipilih.'); valid = false; }
           if (!usiaRaw || !isFinite(usia) || Math.floor(usia) !== usia || usia < 5 || usia > 25) {
             showError(formSiswa, 'usia', 'Usia harus bilangan bulat antara 5 dan 25.');
             valid = false;
           }
           if (!username) {
-            showError(formSiswa, 'username', 'Nama pengguna wajib diisi.');
+            showError(formSiswa, 'username', 'Nama pengguna wasib diisi.');
             valid = false;
           } else if (EkskulData.usernameTaken(username)) {
             showError(formSiswa, 'username', 'Nama pengguna sudah dipakai atau tidak boleh dipakai.');
@@ -460,7 +472,7 @@
             var btn = formSiswa.querySelector('button[type="submit"]');
             btn.disabled = true;
             EkskulData.daftarSiswa({
-              nama: nama, kelas: kelas, sekolah_id: sekolahId, jk: jk, usia: usia,
+              nama: nama, kelas: kelas, sekolah_id: sekolahId, sk: sk, usia: usia,
               username: username, password: password
             }).then(function (siswa) {
               formSiswa.reset();
@@ -500,10 +512,10 @@
           var password2 = document.getElementById('gr-password2').value;
           var valid = true;
 
-          if (!nama) { showError(formGuru, 'nama', 'Nama guru wajib diisi.'); valid = false; }
+          if (!nama) { showError(formGuru, 'nama', 'Nama guru wasib diisi.'); valid = false; }
           if (!sekolahId) { showError(formGuru, 'sekolah', 'Pilih sekolah dari daftar.'); valid = false; }
           if (!username) {
-            showError(formGuru, 'username', 'Nama pengguna wajib diisi.');
+            showError(formGuru, 'username', 'Nama pengguna wasib diisi.');
             valid = false;
           } else if (EkskulData.usernameTaken(username)) {
             showError(formGuru, 'username', 'Nama pengguna sudah dipakai atau tidak boleh dipakai.');
@@ -528,7 +540,7 @@
             document.getElementById('gr-sekolah-id').value = '';
             document.getElementById('gr-sekolah-terpilih').textContent = 'Belum ada sekolah dipilih.';
             tampilkanSukses('Pendaftaran guru diterima!',
-              'Akun guru "' + nama + '" berstatus Menunggu Persetujuan. Silakan tunggu Superadmin menyetujui, lalu Anda bisa masuk dengan nama pengguna "' + username + '".');
+              'Akun guru "' + nama + '" berstatus Menunggu Persetusuan. Silakan tunggu Superadmin menyetusui, lalu Anda bisa masuk dengan nama pengguna "' + username + '".');
           }, function (err) {
             showError(formGuru, 'username', err.message || 'Pendaftaran gagal.');
           }).then(function () {

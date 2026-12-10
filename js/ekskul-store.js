@@ -644,6 +644,18 @@ var EkskulAuth = (function () {
       koleksi: peta.koleksi,
       status: item.status || 'aktif'
     }, !!opsi.sandiSementara)).then(function (r) {
+      // Tautkan pemilik ke record di SERVER (bukan hanya cache lokal) -
+      // syarat eks_peran_saya() mengenali peran saat login di perangkat
+      // lain. Tanpa ini pemilik akun melihat "Akun belum siap, hubungi
+      // pengelola" padahal akun Auth-nya sudah ada.
+      var rekamSegar = EkskulStore.find(collection, id) || item;
+      return AkunAuth.tautkanDokumen(peta.koleksi, rekamSegar, r.userId).then(function () {
+        return r;
+      }, function (e) {
+        throw new Error('Akun login dibuat tetapi gagal ditautkan ke data (' +
+          ((e && e.message) || 'galat') + '). Tekan "Buat / Perbaiki Akun" sekali lagi.');
+      });
+    }).then(function (r) {
       var isi = {
         userId: r.userId,
         akun_login: 'aktif',
@@ -918,28 +930,30 @@ var EkskulAuth = (function () {
       // diganti lewat menu Pengguna). Sesi dibangun dari catatan lokal
       // apa adanya.
       return loginLama(kunciAkun, password, true).catch(function (err) {
-        // Belum ada record ekskul lokal (perangkat baru). Ambil peran &
-        // status dari record milik sendiri lewat RPC profil_saya_eks().
-        return muatProfilEks().then(function (p) {
-          if (!p) throw new Error('Akun belum siap, hubungi pengelola.');
-          cekStatusRekam({ status: p.status }, meta);
-          if (meta.wajib_ganti_sandi) {
-            return {
-              perluGantiSandi: true,
+        // Belum ada record ekskul lokal (perangkat baru). Ambil record
+        // milik sendiri dari server lalu bangun sesinya dari data itu.
+        return muatRekamSaya().then(function (rekam) {
+          if (rekam) {
+            cekStatusRekam(rekam.data || {}, meta);
+            var sesi = sesiDariRekam(rekam, hasil);
+            if (meta.wajib_ganti_sandi) {
+              sesi.perluGantiSandi = true;
+              try { localStorage.removeItem(EkskulConfig.SESSION_KEY); } catch (e2) {}
+            }
+            return sesi;
+          }
+          // Cadangan terakhir: RPC profil_saya_eks().
+          return muatProfilEks().then(function (p) {
+            if (!p) throw new Error('Akun belum siap, hubungi pengelola.');
+            cekStatusRekam({ status: p.status }, meta);
+            return saveSession({
               role: p.peran || 'siswa',
               userId: (hasil && hasil.userId) || '',
               nama: p.username || kunciAkun,
               username: p.username || kunciAkun,
-              sekolah_id: p.sekolahId || null
-            };
-          }
-          return saveSession({
-            role: p.peran || 'siswa',
-            userId: (hasil && hasil.userId) || '',
-            nama: p.username || kunciAkun,
-            username: p.username || kunciAkun,
-            sekolah_id: p.sekolahId || null,
-            sekolah_nama: ''
+              sekolah_id: p.sekolahId || p.sekolahid || null,
+              sekolah_nama: ''
+            });
           });
         });
       }).then(function (session) {
@@ -957,6 +971,67 @@ var EkskulAuth = (function () {
       try { if (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && SupabaseAuth.logout) SupabaseAuth.logout(); } catch (e2) {}
       throw e;
     });
+  }
+
+  // Record ekskul milik pengguna yang SEDANG LOGIN, diambil dari server
+  // (kebijakan RLS "d_eks_milik" mengizinkan pemilik membaca recordnya
+  // sendiri). Dipakai saat login di perangkat baru yang localStorage-nya
+  // masih kosong - mengembalikan { koleksi, id, data } atau null.
+  function muatRekamSaya() {
+    if (typeof SupabaseAuth === 'undefined' || !SupabaseAuth || !SupabaseAuth.segarkan) {
+      return Promise.resolve(null);
+    }
+    var k = (typeof AkunAuth !== 'undefined' && AkunAuth && AkunAuth.konfig) ? AkunAuth.konfig() : null;
+    if (!k) return Promise.resolve(null);
+    return SupabaseAuth.segarkan().then(function (t) {
+      if (!t) return null;
+      var s = (typeof SupabaseAuth.sesi === 'function') ? SupabaseAuth.sesi() : null;
+      var uid = s && s.user && s.user.id ? String(s.user.id) : '';
+      if (!uid) return null;
+      // Filter jalur JSON: data->>'userId' = <uid>
+      var tanya = 'koleksi,id,data&limit=5&data-%3E%3EuserId=eq.' + encodeURIComponent(uid);
+      return fetch(k.url + '/rest/v1/dokumen?select=' + tanya, {
+        method: 'GET',
+        headers: {
+          'apikey': k.anonKey || '',
+          'Authorization': 'Bearer ' + t
+        }
+      }).then(function (res) {
+        return res.json().then(function (rows) {
+          if (!Array.isArray(rows) || !rows.length) return null;
+          var r = rows[0];
+          return { koleksi: r.koleksi, id: r.id, data: r.data || {} };
+        }, function () { return null; });
+      }, function () { return null; });
+    }, function () { return null; });
+  }
+
+  // Bentuk sesi dari record ekskul milik sendiri (lihat loginLama untuk
+  // bentuk yang sama agar perilaku tidak berbeda antar perangkat).
+  function sesiDariRekam(rekam, hasil) {
+    var d = (rekam && rekam.data) || {};
+    var peranKoleksi = {
+      eks_sekolah: 'sekolah', eks_guru: 'guru',
+      eks_pelatih: 'pelatih', eks_siswa: 'siswa'
+    };
+    var role = peranKoleksi[rekam.koleksi] || 'siswa';
+    var idRekam = rekam.id || d.id || '';
+    var sesi = {
+      role: role,
+      userId: idRekam,
+      nama: d.nama || d.username || '',
+      username: d.username || '',
+      sekolah_id: role === 'sekolah' ? idRekam : (d.sekolah_id || null),
+      sekolah_nama: role === 'sekolah' ? (d.nama || '') : ''
+    };
+    if (role === 'siswa') {
+      sesi.siswa_id = idRekam;
+      sesi.id_siswa = d.id_siswa || null;
+    }
+    if (role === 'pelatih') {
+      sesi.sekolah_ids = Array.isArray(d.sekolah_ids) ? d.sekolah_ids : [];
+    }
+    return saveSession(sesi);
   }
 
   // Peran/status pengguna yang sedang login dari tabel ekskul miliknya
@@ -1252,6 +1327,46 @@ var EkskulData = (function () {
     });
   }
 
+  // Daftar sekolah aktif untuk halaman pendaftaran publik (tanpa login).
+  // Tabel ekskul DITUTUP bagi anon oleh RLS, jadi daftarnya diambil lewat
+  // RPC security-definer 'sekolah_publik' (hanya id/nama/alamat sekolah
+  // berstatus aktif). Bila RPC belum tersedia, memakai cache lokal apa
+  // adanya (perangkat yang pernah membuka dashboard).
+  // Mengembalikan Promise<boolean> - true bila ada data segar dari server.
+  function muatSekolahPublik() {
+    var k = (typeof AkunAuth !== 'undefined' && AkunAuth && AkunAuth.konfig) ? AkunAuth.konfig() : null;
+    if (!k) return Promise.resolve(false);
+    return fetch(k.url + '/rest/v1/rpc/sekolah_publik', {
+      method: 'POST',
+      headers: { 'apikey': k.anonKey || '', 'Content-Type': 'application/json' },
+      body: '{}'
+    }).then(function (res) {
+      return res.json().then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length) return false;
+        // Hanya TAMBAHAN yang belum ada di cache lokal - record lokal yang
+        // lebih lengkap (punya hash, userId, dsb.) tidak boleh tertimpa.
+        var lokal = EkskulStore.all('schools') || [];
+        var punya = {};
+        lokal.forEach(function (s) { if (s && s.id) punya[s.id] = true; });
+        var tambahan = [];
+        rows.forEach(function (r) {
+          if (!r || !r.id || punya[r.id]) return;
+          punya[r.id] = true;
+          tambahan.push({
+            id: r.id,
+            nama: r.nama,
+            alamat: r.alamat || '',
+            status: 'aktif',
+            sumber: 'sekolah_publik'
+          });
+        });
+        if (!tambahan.length) return false;
+        EkskulStore.muatDariLuar('schools', lokal.concat(tambahan));
+        return true;
+      }, function () { return false; });
+    }, function () { return false; });
+  }
+
   // Pendaftaran sekolah oleh tamu: status "menunggu" sampai disetujui.
   function daftarSekolah(payload) {
     if (usernameTaken(payload.username)) {
@@ -1490,6 +1605,7 @@ var EkskulData = (function () {
     namaSekolah: namaSekolah,
     siswaById: siswaById,
     usernameTaken: usernameTaken,
+    muatSekolahPublik: muatSekolahPublik,
     daftarSekolah: daftarSekolah,
     daftarSiswa: daftarSiswa,
     daftarGuru: daftarGuru,
