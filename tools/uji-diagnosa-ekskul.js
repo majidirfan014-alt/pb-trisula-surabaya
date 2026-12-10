@@ -376,6 +376,89 @@ if (!AkunAuth || !SupabaseAuth) fail('modul akun gagal dimuat.');
             idatlet: loginClub.p && loginClub.p.idatlet
           })
         : ((loginClub.e && loginClub.e.message) || JSON.stringify(loginClub.p)));
+
+    // ================================================================
+    console.log('\nBagian F - regresi "superadmin tidak bisa login" (record basi ganda)');
+    // ================================================================
+    // Kasus produksi: ada DUA record 'superadmin' - satu basi (seed lama,
+    // sandi_belum_diatur=true, tanpa hash) dan satu asli (punya hash & sudah
+    // ditautkan). Login yang benar tidak boleh lagi memunculkan panel
+    // "Atur Kata Sandi Baru" dan harus memilih record yang asli.
+    const catatan = [
+      {
+        id: 'usr_superadmin', nama: 'Ahmad Fauzi', username: 'superadmin',
+        role: 'pelatih_kepala', status: 'aktif', userId: null,
+        sandi_belum_diatur: true, password_hash: ''
+      },
+      {
+        id: 'users_asli', nama: 'Ahmad Fauzi', username: 'superadmin',
+        role: 'pelatih_kepala', status: 'aktif', userId: 'uid-super-1',
+        akun_login: 'aktif', password_hash: 'hash-lama', password_salt: 'salt'
+      }
+    ];
+    global.CONFIG = {
+      PREFIX: 'uji_', SESSION_HOURS: 2,
+      ROLE_LABEL: { pelatih_kepala: 'Pelatih Kepala', asisten: 'Asisten', atlet: 'Atlet' },
+      LOG_PARAMETERS: [], TEST_TYPES: [], STATUS_ATLET: []
+    };
+    global.Utils = {
+      uid: function () { return 'usr_baru'; },
+      bmi: function () { return { value: null, category: { label: '-' } }; }
+    };
+    global.Store = {
+      init: function () { return Promise.resolve(true); },
+      all: function (koleksi) { return catatan.slice(); },
+      findOne: function (koleksi, f) { return catatan.find(f) || null; },
+      find: function (koleksi, id) {
+        return catatan.find(function (r) { return r.id === id; }) || null;
+      },
+      insert: function (koleksi, rec) { catatan.push(rec); return rec; },
+      update: function (koleksi, id, patch) {
+        const r = catatan.find(function (x) { return x.id === id; });
+        if (r) Object.assign(r, patch);
+        return r;
+      }
+    };
+    global.AkunAuth = {
+      resolveLogin: function (u) { return Promise.resolve(u); },
+      emailDari: function (u) { return String(u).toLowerCase() + '@pbtrisula.local'; },
+      normalisasiUsername: function (u) { return String(u).trim().toLowerCase().replace(/\s+/g, ''); }
+    };
+    global.SupabaseAuth = {
+      login: function (u) {
+        return Promise.resolve({
+          userId: u === 'sementara1' ? 'uid-sem-1' : 'uid-super-1',
+          email: String(u).toLowerCase() + '@pbtrisula.local',
+          username: String(u).toLowerCase(),
+          meta: {}
+        });
+      },
+      profilSaya: function () { return Promise.resolve(null); },
+      logout: function () { return Promise.resolve(true); }
+    };
+    vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', 'auth.js'), 'utf8'), { filename: 'js/auth.js' });
+    const AuthUji = global.Auth;
+    const hasilSuper = await AuthUji.login('superadmin', 'ApaSaja-123')
+      .then(function (u) { return { ok: true, u }; }, function (e) { return { ok: false, e }; });
+    cek('login superadmin TIDAK lagi terhalang panel "Atur Kata Sandi"',
+      hasilSuper.ok && !hasilSuper.u.perluAturSandi,
+      hasilSuper.ok ? JSON.stringify(hasilSuper.u) : (hasilSuper.e && hasilSuper.e.message));
+    cek('record asli yang dipilih (bukan record basi)',
+      hasilSuper.ok && hasilSuper.u && hasilSuper.u.id === 'users_asli',
+      hasilSuper.ok ? 'dipilih: ' + (hasilSuper.u && hasilSuper.u.id) : '-');
+
+    // Kontrol positif: akun dengan KATA SANDI SEMENTARA tetap wajib ganti.
+    catatan.push({
+      id: 'usr_sementara', nama: 'Uji Sementara', username: 'sementara1',
+      role: 'asisten', status: 'aktif', userId: 'uid-sem-1',
+      akun_login: 'aktif', password_hash: 'h', password_salt: 's',
+      wajib_ganti_sandi: true
+    });
+    const hasilSem = await AuthUji.login('sementara1', 'ApaSaja-123')
+      .then(function (u) { return { ok: true, u }; }, function (e) { return { ok: false, e }; });
+    cek('akun bersandi sementara tetap wajib ganti sandi dulu',
+      hasilSem.ok && hasilSem.u && hasilSem.u.perluAturSandi === true,
+      hasilSem.ok ? JSON.stringify(hasilSem.u) : (hasilSem.e && hasilSem.e.message));
   } finally {
     console.log('\nBersih-bersih data uji...');
     for (const d of dibersihkan) {

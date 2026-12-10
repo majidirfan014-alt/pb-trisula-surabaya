@@ -65,7 +65,7 @@ select
   coalesce(nullif(d.data->>'status', ''), 'aktif'),
   false
 from public.dokumen d
-join public.auth.users u
+join auth.users u
   on lower(u.email) = public.email_internal(d.data->>'username')
 where d.koleksi = 'users'
   and coalesce(d.data->>'username', '') <> ''
@@ -83,7 +83,7 @@ on conflict (id) do update
 -- 2b. Ekskul: tabel dokumen (kunci pemilik = data.userId).
 update public.dokumen d
    set data = d.data || jsonb_build_object('userId', u.id::text)
-from public.auth.users u
+from auth.users u
 where d.koleksi in ('eks_sekolah', 'eks_guru', 'eks_pelatih', 'eks_siswa')
   and coalesce(d.data->>'username', '') <> ''
   and lower(u.email) = public.email_internal(d.data->>'username')
@@ -93,7 +93,7 @@ where d.koleksi in ('eks_sekolah', 'eks_guru', 'eks_pelatih', 'eks_siswa')
 --     dengan tabel profil yang baru ditautkan.
 update public.dokumen d
    set data = d.data || jsonb_build_object('userId', u.id::text)
-from public.auth.users u
+from auth.users u
 where d.koleksi = 'users'
   and coalesce(d.data->>'username', '') <> ''
   and lower(u.email) = public.email_internal(d.data->>'username')
@@ -118,7 +118,7 @@ where d.koleksi = 'users'
 --         or d.koleksi in ('eks_sekolah','eks_guru','eks_pelatih','eks_siswa'))
 --   and coalesce(d.data->>'username', '') <> ''
 --   and not exists (
---     select 1 from public.auth.users u
+--     select 1 from auth.users u
 --      where lower(u.email) = public.email_internal(d.data->>'username')
 --   )
 -- order by d.koleksi, d.data->>'username';

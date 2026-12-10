@@ -215,9 +215,27 @@ var Auth = (function () {
   // dan tidak membocorkan data akun lain (Langkah 4).
   function selesaikanLogin(uname, hasil) {
     var meta = (hasil && hasil.meta) || {};
-    var user = Store.findOne('users', function (u) {
-      return normalizeUsername(u.username) === uname ||
-        (hasil && hasil.userId && u.userId === hasil.userId);
+    // Boleh ada lebih dari satu record lama dengan nama sama (sisa
+    // penggabungan data antar-perangkat). Pilih yang PALING utuh - record
+    // basi (tanpa hash / flag lama) tidak boleh mengalahkan yang asli.
+    var kandidat = [];
+    Store.all('users').forEach(function (u) {
+      if (normalizeUsername(u.username) === uname ||
+          (hasil && hasil.userId && u.userId === hasil.userId)) {
+        kandidat.push(u);
+      }
+    });
+    function poin(u) {
+      var n = 0;
+      if (hasil && hasil.userId && u.userId === hasil.userId) n += 8;
+      if (u.akun_login === 'aktif') n += 2;
+      if (u.password_hash) n += 2;
+      if (u.sandi_belum_diatur) n -= 4;
+      return n;
+    }
+    var user = null;
+    kandidat.forEach(function (u) {
+      if (!user || poin(u) > poin(user)) user = u;
     });
     // Penanda "menunggu" di metadata akun hanya berlaku bila catatan lokal
     // tidak menyatakan lain (mis. sudah disetujui pengelola).
@@ -237,10 +255,14 @@ var Auth = (function () {
         Store.update('users', user.id, { userId: hasil.userId, akun_login: 'aktif' });
         user = Store.find('users', user.id) || user;
       }
-      if (user.sandi_belum_diatur || user.wajib_ganti_sandi || meta.wajib_ganti_sandi) {
+      // Hanya akun dengan KATA SANDI SEMENTARA yang wajib membuat kata sandi
+      // baru sebelum masuk. Flag lama `sandi_belum_diatur` sengaja tidak
+      // memicu panel di jalur ini: login barusan sudah membuktikan kata
+      // sandi benar, jadi memaksa ganti hanya membingungkan pemilik akun.
+      if (user.wajib_ganti_sandi || meta.wajib_ganti_sandi) {
         return {
           perluAturSandi: true,
-          sandiSementara: !!(user.wajib_ganti_sandi || meta.wajib_ganti_sandi),
+          sandiSementara: true,
           userId: user.id,
           nama: user.nama,
           username: user.username,
