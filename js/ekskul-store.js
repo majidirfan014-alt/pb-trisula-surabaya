@@ -774,8 +774,20 @@ var EkskulAuth = (function () {
     return Store.init().then(function () {
       return Auth.migrasiAkunAdmin ? Auth.migrasiAkunAdmin() : null;
     }).then(function () {
-      var user = Store.findOne('users', function (u) {
-        return normalizeUsername(u.username) === normalizeUsername(username) && u.role === 'pelatih_kepala';
+      var uname2 = normalizeUsername(username);
+      var kandidat = Store.all('users').filter(function (u) {
+        return u && normalizeUsername(u.username) === uname2 && u.role === 'pelatih_kepala';
+      });
+      // Boleh ada lebih dari satu record dengan nama sama (sisa penggabungan
+      // data). Pilih yang paling utuh - record basi tanpa hash tidak boleh
+      // mengalahkan yang asli (dulu menyebabkan login superadmin selalu
+      // ditolak walau kata sandinya benar).
+      var user = null;
+      kandidat.forEach(function (u) {
+        if (!user) { user = u; return; }
+        var poinBaru = (u.password_hash ? 2 : 0) + (u.userId ? 1 : 0) + (u.sandi_belum_diatur ? -3 : 0);
+        var poinLama = (user.password_hash ? 2 : 0) + (user.userId ? 1 : 0) + (user.sandi_belum_diatur ? -3 : 0);
+        if (poinBaru > poinLama) user = u;
       });
       if (!user || user.status === 'nonaktif') return null;
       var janjiCek = tanpaVerifikasiSandi

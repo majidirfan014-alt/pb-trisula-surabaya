@@ -46,28 +46,28 @@
     <div id="modal-host"></div>
   </div>
 
-  <script src="ss/config.ss?v=12"></script>
-  <script src="ss/utils.ss?v=8"></script>
-  <script src="ss/ui.ss?v=8"></script>
-  <script src="ss/store.ss?v=9"></script>
-  <script src="ss/filestore.ss?v=8"></script>
-  <script src="ss/env.ss?v=12"></script>
-  <script src="ss/supabase-auth.ss?v=17"></script>
-  <script src="ss/cloud.ss?v=16"></script>
-  <script src="ss/data-api.ss?v=15"></script>
-  <script src="ss/akun-auth.ss?v=2"></script>
-  <script src="ss/ekskul-store.ss?v=17"></script>
-  <script src="ss/backup.ss?v=13"></script>
-  <script src="ss/impor.ss?v=13"></script>
-  <script src="ss/ekskul-ui.ss?v=8"></script>
-  <script src="ss/ekskul-pages.ss?v=12"></script>
-  <script src="ss/ekskul-app.ss?v=13"></script>
+  <script src="js/config.js?v=13"></script>
+  <script src="js/utils.js?v=9"></script>
+  <script src="js/ui.js?v=9"></script>
+  <script src="js/store.js?v=10"></script>
+  <script src="js/filestore.js?v=9"></script>
+  <script src="js/env.js?v=13"></script>
+  <script src="js/supabase-auth.js?v=18"></script>
+  <script src="js/cloud.js?v=17"></script>
+  <script src="js/data-api.js?v=16"></script>
+  <script src="js/akun-auth.js?v=3"></script>
+  <script src="js/ekskul-store.js?v=18"></script>
+  <script src="js/backup.js?v=14"></script>
+  <script src="js/impor.js?v=14"></script>
+  <script src="js/ekskul-ui.js?v=9"></script>
+  <script src="js/ekskul-pages.js?v=13"></script>
+  <script src="js/ekskul-app.js?v=14"></script>
   <script>
     (function () {
-      var salan = false;
+      var jalan = false;
       function boot() {
-        if (salan) return;
-        salan = true;
+        if (jalan) return;
+        jalan = true;
         EkskulApp.init();
       }
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
