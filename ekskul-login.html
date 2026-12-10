@@ -59,6 +59,30 @@
           <button class="btn btn-block" type="submit">Masuk</button>
         </form>
 
+        <form id="eks-atur-sandi-form" novalidate hidden>
+          <div class="auth-head">
+            <h1>Atur Kata Sandi Baru</h1>
+            <p id="eks-atur-sandi-info">Anda masuk memakai kata sandi sementara.<br>Buat kata sandi baru (minimal 6 karakter) untuk melanjutkan.</p>
+          </div>
+          <div class="field">
+            <label class="label" for="eks-sandi-baru">Kata Sandi Baru <span class="req">*</span></label>
+            <div class="pw-wrap">
+              <input class="input" type="password" id="eks-sandi-baru" placeholder="Minimal 6 karakter" autocomplete="new-password" required>
+              <button type="button" class="pw-toggle" data-pw-toggle="eks-sandi-baru">Lihat</button>
+            </div>
+            <div class="field-error" data-error-for="sandi_baru"></div>
+          </div>
+          <div class="field">
+            <label class="label" for="eks-sandi-ulang">Ulangi Kata Sandi Baru <span class="req">*</span></label>
+            <div class="pw-wrap">
+              <input class="input" type="password" id="eks-sandi-ulang" placeholder="Ketik ulang kata sandi baru" autocomplete="new-password" required>
+              <button type="button" class="pw-toggle" data-pw-toggle="eks-sandi-ulang">Lihat</button>
+            </div>
+            <div class="field-error" data-error-for="sandi_ulang"></div>
+          </div>
+          <button class="btn btn-block" type="submit">Simpan Kata Sandi</button>
+        </form>
+
         <div class="auth-foot">
           Belum punya akun? <a href="ekskul-daftar.html">Daftar sekolah / siswa</a><br>
           <a href="index.html">← Kembali ke beranda</a>
@@ -70,10 +94,11 @@
   <script src="js/config.js?v=8"></script>
   <script src="js/utils.js?v=8"></script>
   <script src="js/store.js?v=8"></script>
-  <script src="js/auth.js?v=15"></script>
+  <script src="js/akun-auth.js?v=2"></script>
+  <script src="js/auth.js?v=17"></script>
   <script src="js/env.js?v=16"></script>
-  <script src="js/supabase-auth.js?v=16"></script>
-  <script src="js/ekskul-store.js?v=15"></script>
+  <script src="js/supabase-auth.js?v=17"></script>
+  <script src="js/ekskul-store.js?v=17"></script>
   <script>
     (function () {
       var jalan = false;
@@ -123,8 +148,29 @@
         }
 
         var form = document.getElementById('eks-login-form');
+        var formAtur = document.getElementById('eks-atur-sandi-form');
+        var targetAtur = null;
+
+        function tampilkanAturSandi(session) {
+          targetAtur = { username: session.username || session.nama || '' };
+          form.hidden = true;
+          if (formAtur) formAtur.hidden = false;
+          var f = document.getElementById('eks-sandi-baru');
+          if (f) f.focus();
+        }
+
         form.addEventListener('submit', function (e) {
           e.preventDefault();
+          if (form.getAttribute('data-busy') === '1') return;
+          form.setAttribute('data-busy', '1');
+          var tombolMasuk = form.querySelector('button[type="submit"]');
+          if (tombolMasuk) tombolMasuk.disabled = true;
+          function lepas() {
+            form.setAttribute('data-busy', '0');
+            if (tombolMasuk) tombolMasuk.disabled = false;
+          }
+          // Bersihkan input nama pengguna otomatis (trim; huruf besar/kecil
+          // diabaikan di dalam EkskulAuth).
           var username = document.getElementById('eks-username').value.trim();
           var password = document.getElementById('eks-password').value;
           var errors = {};
@@ -141,17 +187,70 @@
           if (!password) errors.password = 'Kata sandi wajib diisi.';
           if (Object.keys(errors).length) {
             Utils.showErrors(form, errors);
+            lepas();
             return;
           }
 
           EkskulAuth.login(username, password).then(function (session) {
+            if (session && session.perluGantiSandi) {
+              lepas();
+              tampilkanAturSandi(session);
+              tampilkanPesan('Atur Kata Sandi Baru',
+                'Anda masuk memakai kata sandi sementara. Buat kata sandi baru untuk melanjutkan.', 'info');
+              return;
+            }
             window.location.replace('ekskul-app.html');
           }, function (err) {
-            // Pesan error umum untuk salah kata sandi / akun tidak dikenal.
+            // Pesan error dalam Bahasa Indonesia yang dibedakan: kredensial
+            // salah (umum), menunggu persetujuan, dinonaktifkan, belum siap,
+            // atau gangguan koneksi (Langkah 4).
             var msg = err && err.message ? err.message : 'Nama pengguna atau kata sandi salah.';
             tampilkanPesan('Gagal Masuk', msg, 'err');
+            lepas();
           });
         });
+
+        if (formAtur) {
+          formAtur.addEventListener('submit', function (e) {
+            e.preventDefault();
+            if (formAtur.getAttribute('data-busy') === '1') return;
+            formAtur.setAttribute('data-busy', '1');
+            var tombolSimpan = formAtur.querySelector('button[type="submit"]');
+            if (tombolSimpan) tombolSimpan.disabled = true;
+            var baru = document.getElementById('eks-sandi-baru').value;
+            var ulang = document.getElementById('eks-sandi-ulang').value;
+            var errors = {};
+            document.querySelectorAll('[data-error-for]').forEach(function (slot) {
+              slot.textContent = '';
+            });
+            if (!baru) errors.sandi_baru = 'Kata sandi baru wajib diisi.';
+            else if (String(baru).length < 6) errors.sandi_baru = 'Kata sandi minimal 6 karakter.';
+            if (!ulang) errors.sandi_ulang = 'Ulangi kata sandi baru.';
+            else if (baru !== ulang) errors.sandi_ulang = 'Kata sandi tidak sama.';
+            if (Object.keys(errors).length) {
+              Utils.showErrors(formAtur, errors);
+              formAtur.setAttribute('data-busy', '0');
+              if (tombolSimpan) tombolSimpan.disabled = false;
+              return;
+            }
+            if (!targetAtur || !targetAtur.username) {
+              tampilkanPesan('Gagal', 'Sesi pengaturan kata sandi sudah berakhir. Silakan masuk kembali.', 'err');
+              formAtur.hidden = true;
+              form.hidden = false;
+              formAtur.setAttribute('data-busy', '0');
+              return;
+            }
+            EkskulAuth.aturSandiPertama(targetAtur.username, baru).then(function () {
+              return EkskulAuth.login(targetAtur.username, baru);
+            }).then(function () {
+              window.location.replace('ekskul-app.html');
+            }, function (err) {
+              formAtur.setAttribute('data-busy', '0');
+              if (tombolSimpan) tombolSimpan.disabled = false;
+              tampilkanPesan('Gagal', (err && err.message) || 'Gagal menyimpan kata sandi.', 'err');
+            });
+          });
+        }
       }
 
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

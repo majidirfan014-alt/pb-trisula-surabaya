@@ -146,6 +146,154 @@ var EkskulPages = (function () {
     return EkskulSettings.hakAkses(s.role, bagian);
   }
 
+  /* =====================  STATUS AKUN LOGIN (Supabase Auth)  =========== */
+  // Kunci: 'siap' | 'menunggu' | 'belum' | 'nonaktif'.
+  function statusAkunLoginEks(rec) {
+    if (!rec) return { kunci: 'belum', label: 'Belum punya akun login', warna: 'warn' };
+    if (rec.status === 'nonaktif' || rec.status === 'ditolak') {
+      return { kunci: 'nonaktif', label: 'Nonaktif', warna: 'muted' };
+    }
+    if (rec.status === 'menunggu') {
+      return { kunci: 'menunggu', label: 'Menunggu persetujuan', warna: 'warn' };
+    }
+    // Hanya record yang SUDAH ditautkan ke akun Auth (userId / akun_login)
+    // yang dianggap siap login - hash lokal saja tidak cukup.
+    if (rec.userId || rec.akun_login === 'aktif') {
+      return { kunci: 'siap', label: 'Siap login', warna: 'ok' };
+    }
+    return { kunci: 'belum', label: 'Belum punya akun login', warna: 'warn' };
+  }
+
+  // Menampilkan kata sandi sementara SATU KALI di layar (tidak disimpan di
+  // server) dengan tombol salin dan unduh CSV. Setiap pemilik wajib
+  // mengganti kata sandinya saat login pertama.
+  function tampilkanSementara(daftar) {
+    var isi = (daftar || []).map(function (d) {
+      return '<tr><td>' + Utils.esc(d.nama) + '</td><td>' + Utils.esc(d.username) + '</td><td>' +
+        Utils.esc(d.role || '-') + '</td><td><code>' + Utils.esc(d.sandi) + '</code></td></tr>';
+    }).join('');
+    var teks = 'Nama\tNama Pengguna\tPeran\tKata Sandi Sementara\n' + (daftar || []).map(function (d) {
+      return [d.nama, d.username, d.role || '-', d.sandi].join('\t');
+    }).join('\n');
+    var csv = 'Nama,Nama Pengguna,Peran,Kata Sandi Sementara\n' + (daftar || []).map(function (d) {
+      return [d.nama, d.username, d.role || '-', d.sandi].map(function (v) {
+        return '"' + String(v).replace(/"/g, '""') + '"';
+      }).join(',');
+    }).join('\n');
+    var host = document.getElementById('modal-host');
+    if (!host) return;
+    host.innerHTML = UI.modalShell('modal-sandi-sementara', 'Kata Sandi Sementara',
+      '<div class="notice" style="text-align:left">' + UI.icon('info', 20) +
+      '<div>Tampilkan dan bagikan kata sandi berikut kepada pemilik akun <b>SATU KALI INI SAJA</b> - ' +
+      'tidak disimpan di server dan tidak dapat dilihat lagi. Setiap pemilik <b>wajib mengganti kata sandinya ' +
+      'saat login pertama</b>.</div></div>' +
+      '<div class="table-wrap mt-2"><table class="table"><thead><tr>' +
+      '<th>Nama</th><th>Nama Pengguna</th><th>Peran</th><th>Kata Sandi Sementara</th>' +
+      '</tr></thead><tbody>' + isi + '</tbody></table></div>' +
+      '<div class="flex gap-1 mt-2" style="flex-wrap:wrap">' +
+      '<button type="button" class="btn btn-secondary" id="eks-sandi-salin">Salin Daftar</button>' +
+      '<button type="button" class="btn btn-secondary" id="eks-sandi-csv">Unduh CSV</button>' +
+      '<button type="button" class="btn" data-modal-close="modal-sandi-sementara">Tutup</button>' +
+      '</div>');
+    UI.openModal('modal-sandi-sementara');
+    var salin = host.querySelector('#eks-sandi-salin');
+    if (salin) salin.addEventListener('click', function () {
+      function selesai() { Utils.toast('Daftar disalin ke papan klip.', 'success'); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(teks).then(selesai, function () { Utils.toast('Gagal menyalin.', 'danger'); });
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = teks;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); selesai(); } catch (e) { Utils.toast('Gagal menyalin.', 'danger'); }
+        document.body.removeChild(ta);
+      }
+    });
+    var unduh = host.querySelector('#eks-sandi-csv');
+    if (unduh) unduh.addEventListener('click', function () {
+      var blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'kata-sandi-sementara-' + new Date().toISOString().slice(0, 10) + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+    });
+  }
+
+  // "Buat atau Perbaiki Akun Login" untuk satu record ekskul. Bila akun
+  // Auth-nya belum ada -> dibuat dengan kata sandi sementara acak (ditampilkan
+  // satu kali); bila sudah ada -> diaktifkan TANPA mengganti kata sandinya.
+  function perbaikiAkunEks(collection, id, onDone) {
+    var rec = EkskulStore.find(collection, id);
+    if (!rec) return;
+    if (rec.status === 'nonaktif' || rec.status === 'ditolak') {
+      Utils.toast('Akun ini dinonaktifkan. Aktifkan dulu sebelum membuat akun login.', 'danger');
+      return;
+    }
+    if (!rec.username) {
+      Utils.toast('Nama pengguna belum diisi. Edit data pengguna lebih dulu.', 'danger');
+      return;
+    }
+    var sandi = AkunAuth.sandiSementara();
+    EkskulAuth.aktifkanAkun(collection, id, sandi, null, { sandiSementara: true }).then(function (r) {
+      EkskulData.catatAktivitas('Buat / perbaiki akun login', rec.nama || id, collection);
+      if (onDone) onDone();
+      if (r && r.dibuat) {
+        tampilkanSementara([{
+          nama: rec.nama || rec.username,
+          username: rec.username,
+          role: rec.role || collection,
+          sandi: sandi
+        }]);
+      } else {
+        Utils.toast('Akun login ' + (rec.nama || rec.username) + ' sudah aktif (kata sandi tidak diubah).', 'success');
+      }
+    }).catch(function (e) {
+      Utils.toast((e && e.message) || 'Gagal membuat akun login.', 'danger');
+    });
+  }
+
+  // Persetujuan pendaftaran (menunggu -> aktif): pastikan akun Auth-nya ADA
+  // dan AKTIF. Bila belum ada, dibuat dengan kata sandi sementara yang
+  // ditampilkan satu kali untuk dibagikan ke pemiliknya.
+  function setujuiDenganAkun(collection, id, onDone) {
+    var rec = EkskulStore.find(collection, id);
+    if (!rec) return;
+    if (!rec.username) {
+      // Belum punya nama pengguna - persetujuan biasa, akun dibuat lewat
+      // tombol "Buat / Perbaiki Akun" setelah nama penggunanya diisi.
+      EkskulStore.update(collection, id, { status: 'aktif' });
+      EkskulData.catatAktivitas('Setujui pendaftaran', rec.nama || id, collection);
+      Utils.toast('Pendaftaran disetujui. Isi nama pengguna lalu buat akun loginnya.', 'success');
+      if (onDone) onDone();
+      return;
+    }
+    var sandi = AkunAuth.sandiSementara();
+    EkskulAuth.aktifkanAkun(collection, id, sandi, null, { sandiSementara: true })
+      .then(function (r) {
+        EkskulStore.update(collection, id, { status: 'aktif' });
+        EkskulData.catatAktivitas('Setujui pendaftaran', rec.nama || id, collection);
+        if (onDone) onDone();
+        if (r && r.dibuat) {
+          Utils.toast('Pendaftaran disetujui. Bagikan kata sandi sementara berikut.', 'success');
+          tampilkanSementara([{
+            nama: rec.nama || rec.username,
+            username: rec.username || '-',
+            role: collection,
+            sandi: sandi
+          }]);
+        } else {
+          Utils.toast('Pendaftaran disetujui. Akun login sudah aktif.', 'success');
+        }
+      }).catch(function (e) {
+        Utils.toast('Gagal menyiapkan akun login: ' + ((e && e.message) || 'galat') +
+          '. Pendaftaran belum disetujui.', 'danger');
+      });
+  }
+
   function studentsByIds(ids) {
     var out = [];
     (ids || []).forEach(function (id) {
@@ -2503,7 +2651,9 @@ var EkskulPages = (function () {
       return;
     }
     var tab = state.penggunaTab;
-    var html = UI.pageHeader('Pengguna', 'Kelola sekolah, guru sekolah, pelatih ekskul, dan siswa/siswi.') +
+    var html = UI.pageHeader('Pengguna', 'Kelola sekolah, guru sekolah, pelatih ekskul, dan siswa/siswi.',
+      '<button type="button" class="btn btn-secondary" data-perbaiki-semua-akun>' +
+      UI.icon('key', 18) + ' Perbaiki semua akun yang belum siap</button>') +
       UI.tabs([
         { id: 'sekolah', label: 'Sekolah' },
         { id: 'guru', label: 'Guru Sekolah' },
@@ -2525,6 +2675,63 @@ var EkskulPages = (function () {
       });
     });
 
+    var perbaikiSemua = root.querySelector('[data-perbaiki-semua-akun]');
+    if (perbaikiSemua) perbaikiSemua.addEventListener('click', function () {
+      var peta = [
+        { collection: 'schools', label: 'Sekolah' },
+        { collection: 'teachers', label: 'Guru' },
+        { collection: 'coaches', label: 'Pelatih' },
+        { collection: 'students', label: 'Siswa' }
+      ];
+      var target = [];
+      peta.forEach(function (p) {
+        EkskulStore.all(p.collection).forEach(function (rec) {
+          var st = statusAkunLoginEks(rec);
+          if (st.kunci === 'belum' && rec.username) {
+            target.push({ collection: p.collection, id: rec.id, label: p.label, rec: rec });
+          }
+        });
+      });
+      if (!target.length) {
+        Utils.toast('Semua akun sudah siap login.', 'info');
+        return;
+      }
+      UI.confirmDialog('Buat / perbaiki akun login untuk ' + target.length +
+        ' pengguna yang belum siap? Kata sandi sementara akan ditampilkan setelah selesai.', 'Perbaiki Akun')
+        .then(function (ok) {
+          if (!ok) return;
+          perbaikiSemua.disabled = true;
+          perbaikiSemua.textContent = 'Memproses...';
+          var hasil = [];
+          var janji = Promise.resolve();
+          target.forEach(function (t) {
+            janji = janji.then(function () {
+              var sandi = AkunAuth.sandiSementara();
+              return EkskulAuth.aktifkanAkun(t.collection, t.id, sandi, null, { sandiSementara: true })
+                .then(function (r) {
+                  if (r && r.dibuat) {
+                    hasil.push({
+                      nama: t.rec.nama || t.rec.username,
+                      username: t.rec.username,
+                      role: t.label,
+                      sandi: sandi
+                    });
+                  }
+                }, function (err) {
+                  console.warn('Gagal memperbaiki akun', t.rec.username, '-', err && err.message);
+                });
+            });
+          });
+          janji.then(function () {
+            perbaikiSemua.disabled = false;
+            perbaikiSemua.innerHTML = UI.icon('key', 18) + ' Perbaiki semua akun yang belum siap';
+            refreshAktif(root);
+            if (hasil.length) tampilkanSementara(hasil);
+            else Utils.toast('Tidak ada akun baru yang dibuat (semuanya sudah punya akun login).', 'success');
+          });
+        });
+    });
+
     if (tab === 'sekolah') bindTabSekolah(root);
     else if (tab === 'guru') bindTabGuru(root);
     else if (tab === 'pelatih') bindTabPelatih(root);
@@ -2535,15 +2742,19 @@ var EkskulPages = (function () {
     var rows = EkskulStore.all('schools').map(function (s) {
       var tone = s.status === 'aktif' ? 'ok' : s.status === 'menunggu' ? 'warn' : s.status === 'ditolak' ? 'danger' : 'muted';
       var label = s.status === 'aktif' ? 'Aktif' : s.status === 'menunggu' ? 'Menunggu' : s.status === 'ditolak' ? 'Ditolak' : 'Nonaktif';
+      var st = statusAkunLoginEks(s);
       return '<td><b>' + Utils.esc(s.nama) + '</b><div class="small muted">' + Utils.esc(s.alamat || '-') + '</div></td>' +
         '<td>' + Utils.esc(s.username || '-') + '</td>' +
         '<td class="align-center">' + UI.badge(label, tone) + '</td>' +
+        '<td class="align-center">' + UI.badge(st.label, st.warna) + '</td>' +
         '<td class="align-right">' +
         (s.status === 'menunggu'
           ? '<button type="button" class="btn btn-sm btn-secondary" data-setujui="' + Utils.esc(s.id) + '">Setujui</button> ' +
           '<button type="button" class="btn btn-sm btn-danger" data-tolak="' + Utils.esc(s.id) + '">Tolak</button> '
           : '') +
         '<button type="button" class="btn btn-sm btn-secondary" data-edit-sekolah="' + Utils.esc(s.id) + '">Edit</button> ' +
+        (st.kunci === 'siap' ? '' :
+          '<button type="button" class="btn btn-sm btn-primary" data-buat-akun-sekolah="' + Utils.esc(s.id) + '">Buat / Perbaiki Akun</button> ') +
         '<button type="button" class="btn btn-sm btn-secondary" data-toggle-sekolah="' + Utils.esc(s.id) + '">' +
         (s.status === 'aktif' ? 'Nonaktifkan' : 'Aktifkan') + '</button> ' +
         '<button type="button" class="btn btn-sm btn-secondary" data-reset-sekolah="' + Utils.esc(s.id) + '">Reset Kata Sandi</button> ' +
@@ -2555,7 +2766,8 @@ var EkskulPages = (function () {
       '<div class="page-head"><div><h2 class="page-title">Daftar Sekolah</h2>' +
       '<p class="page-subtitle">Pendaftaran sekolah berstatus "Menunggu" sampai disetujui.</p></div>' +
       '<div class="page-actions"><button type="button" class="btn" data-tambah-sekolah>' + UI.icon('plus', 18) + 'Tambah Sekolah</button></div></div>' +
-      UI.table([{ label: 'Sekolah' }, { label: 'Nama Pengguna' }, { label: 'Status', align: 'center' }, { label: 'Aksi', align: 'right' }],
+      UI.table([{ label: 'Sekolah' }, { label: 'Nama Pengguna' }, { label: 'Status', align: 'center' },
+        { label: 'Status Akun Login', align: 'center' }, { label: 'Aksi', align: 'right' }],
         rows, { empty: 'Belum ada sekolah terdaftar.' }) +
       '</div>';
   }
@@ -2563,9 +2775,17 @@ var EkskulPages = (function () {
   function bindTabSekolah(root) {
     root.querySelectorAll('[data-setujui]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        EkskulStore.update('schools', btn.getAttribute('data-setujui'), { status: 'aktif' });
-        Utils.toast('Sekolah disetujui. Akunnya kini bisa digunakan untuk masuk.', 'success');
-        refreshAktif(root);
+        // Persetujuan sekaligus menyiapkan akun login Supabase Auth-nya.
+        setujuiDenganAkun('schools', btn.getAttribute('data-setujui'), function () {
+          refreshAktif(root);
+        });
+      });
+    });
+    root.querySelectorAll('[data-buat-akun-sekolah]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        perbaikiAkunEks('schools', btn.getAttribute('data-buat-akun-sekolah'), function () {
+          refreshAktif(root);
+        });
       });
     });
     root.querySelectorAll('[data-tolak]').forEach(function (btn) {
@@ -2689,17 +2909,21 @@ var EkskulPages = (function () {
           err.textContent = 'Nama pengguna sudah dipakai.';
           return;
         }
-        var salt = EkskulAuth.makeSalt();
-        EkskulAuth.hash(password, salt).then(function (hash) {
-          EkskulStore.insert('schools', {
-            nama: nama, alamat: alamat,
-            username: EkskulAuth.normalizeUsername(username),
-            password_hash: hash, password_salt: salt,
-            status: 'aktif'
-          });
+        // Record sekolah dibuat lebih dulu (perlu id untuk menautkan akun),
+        // lalu akun login Supabase Auth-nya dibuat. Bila pembuatan akun gagal,
+        // record ikut dibatalkan agar tidak ada data setengah jadi.
+        var rekamSekolah = EkskulStore.insert('schools', {
+          nama: nama, alamat: alamat,
+          username: EkskulAuth.normalizeUsername(username),
+          status: 'aktif'
+        });
+        EkskulAuth.terapkanSandi('schools', rekamSekolah.id, password).then(function () {
           Utils.toast('Sekolah ditambahkan dan langsung aktif.', 'success');
           UI.closeModal('modal-form-sekolah');
           if (onDone) onDone();
+        }).catch(function (e) {
+          EkskulStore.remove('schools', rekamSekolah.id);
+          err.textContent = (e && e.message) || 'Gagal membuat akun login sekolah.';
         });
       } else {
         if (EkskulAuth.normalizeUsername(username) !== existing.username && EkskulData.usernameTaken(username)) {
@@ -2724,16 +2948,20 @@ var EkskulPages = (function () {
         : t.status === 'ditolak'
           ? UI.badge('Ditolak', 'danger')
           : t.status === 'nonaktif' ? UI.badge('Nonaktif', 'muted') : UI.badge('Aktif', 'ok');
+      var st = statusAkunLoginEks(t);
       return '<td><b>' + Utils.esc(t.nama) + '</b>' + (t.no_hp ? '<div class="small muted">' + Utils.esc(t.no_hp) + '</div>' : '') + '</td>' +
         '<td>' + Utils.esc(EkskulData.namaSekolah(t.sekolah_id)) + '</td>' +
         '<td>' + Utils.esc(t.username || '-') + '</td>' +
         '<td class="align-center">' + statusTampil + '</td>' +
+        '<td class="align-center">' + UI.badge(st.label, st.warna) + '</td>' +
         '<td class="align-right">' +
         (t.status === 'menunggu'
           ? '<button type="button" class="btn btn-sm btn-secondary" data-setujui-guru="' + Utils.esc(t.id) + '">Setujui</button> ' +
           '<button type="button" class="btn btn-sm btn-danger" data-tolak-guru="' + Utils.esc(t.id) + '">Tolak</button> '
           : '') +
         '<button type="button" class="btn btn-sm btn-secondary" data-edit-guru="' + Utils.esc(t.id) + '">Edit</button> ' +
+        (st.kunci === 'siap' ? '' :
+          '<button type="button" class="btn btn-sm btn-primary" data-buat-akun-guru="' + Utils.esc(t.id) + '">Buat / Perbaiki Akun</button> ') +
         '<button type="button" class="btn btn-sm btn-secondary" data-toggle-guru="' + Utils.esc(t.id) + '">' +
         (t.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button> ' +
         '<button type="button" class="btn btn-sm btn-secondary" data-reset-guru="' + Utils.esc(t.id) + '">Reset Kata Sandi</button> ' +
@@ -2744,7 +2972,8 @@ var EkskulPages = (function () {
       '<div class="page-head"><div><h2 class="page-title">Guru Sekolah</h2>' +
       '<p class="page-subtitle">Akun guru hanya dapat melihat data sekolahnya sendiri. Pendaftaran mandiri berstatus "Menunggu Persetujuan" sampai disetujui.</p></div>' +
       '<div class="page-actions"><button type="button" class="btn" data-tambah-guru>' + UI.icon('plus', 18) + 'Tambah Guru</button></div></div>' +
-      UI.table([{ label: 'Nama Guru' }, { label: 'Sekolah' }, { label: 'Nama Pengguna' }, { label: 'Status', align: 'center' }, { label: 'Aksi', align: 'right' }],
+      UI.table([{ label: 'Nama Guru' }, { label: 'Sekolah' }, { label: 'Nama Pengguna' }, { label: 'Status', align: 'center' },
+        { label: 'Status Akun Login', align: 'center' }, { label: 'Aksi', align: 'right' }],
         rows, { empty: 'Belum ada akun guru.' }) +
       '</div>';
   }
@@ -2754,9 +2983,17 @@ var EkskulPages = (function () {
     if (tambah) tambah.addEventListener('click', function () { modalFormGuru(null, function () { refreshAktif(root); }); });
     root.querySelectorAll('[data-setujui-guru]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        EkskulStore.update('teachers', btn.getAttribute('data-setujui-guru'), { status: 'aktif' });
-        Utils.toast('Akun guru disetujui. Kini bisa dipakai untuk masuk.', 'success');
-        refreshAktif(root);
+        // Persetujuan sekaligus menyiapkan akun login Supabase Auth-nya.
+        setujuiDenganAkun('teachers', btn.getAttribute('data-setujui-guru'), function () {
+          refreshAktif(root);
+        });
+      });
+    });
+    root.querySelectorAll('[data-buat-akun-guru]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        perbaikiAkunEks('teachers', btn.getAttribute('data-buat-akun-guru'), function () {
+          refreshAktif(root);
+        });
       });
     });
     root.querySelectorAll('[data-tolak-guru]').forEach(function (btn) {
@@ -2856,21 +3093,24 @@ var EkskulPages = (function () {
           err.textContent = 'Nama pengguna sudah dipakai.';
           return;
         }
-        var salt = EkskulAuth.makeSalt();
-        EkskulAuth.hash(password, salt).then(function (hash) {
-          EkskulStore.insert('teachers', {
-            nama: nama,
-            no_hp: noHp,
-            sekolah_id: sekolahId,
-            username: EkskulAuth.normalizeUsername(username),
-            password_hash: hash,
-            password_salt: salt,
-            status: 'aktif'
-          });
+        // Record guru dibuat lebih dulu (perlu id untuk menautkan akun), lalu
+        // akun login Supabase Auth-nya dibuat. Bila pembuatan akun gagal,
+        // record ikut dibatalkan agar tidak ada data setengah jadi.
+        var rekamGuru = EkskulStore.insert('teachers', {
+          nama: nama,
+          no_hp: noHp,
+          sekolah_id: sekolahId,
+          username: EkskulAuth.normalizeUsername(username),
+          status: 'aktif'
+        });
+        EkskulAuth.terapkanSandi('teachers', rekamGuru.id, password).then(function () {
           EkskulData.catatAktivitas('Tambah guru', nama, 'sekolah: ' + EkskulData.namaSekolah(sekolahId));
           Utils.toast('Akun guru dibuat.', 'success');
           UI.closeModal('modal-form-guru');
           if (onDone) onDone();
+        }).catch(function (e) {
+          EkskulStore.remove('teachers', rekamGuru.id);
+          err.textContent = (e && e.message) || 'Gagal membuat akun login guru.';
         });
       } else {
         if (EkskulData.usernameTaken(username, existing.id)) {
@@ -2894,19 +3134,18 @@ var EkskulPages = (function () {
       var sekolah = (c.sekolah_ids || []).map(function (id) {
         return EkskulData.namaSekolah(id);
       }).join(', ');
-      var punyaAkun = !!(c.username && c.password_hash);
-      var statusTampil = c.status === 'nonaktif'
-        ? UI.badge('Nonaktif', 'muted')
-        : punyaAkun ? UI.badge('Aktif', 'ok') : UI.badge('Belum punya akun', 'warn');
+      var st = statusAkunLoginEks(c);
       return '<td><b>' + Utils.esc(c.nama) + '</b></td>' +
         '<td>' + Utils.esc(c.kontak || '-') + '</td>' +
         '<td>' + Utils.esc(sekolah || '-') + '</td>' +
-        '<td>' + Utils.esc(punyaAkun ? c.username : '-') + '</td>' +
-        '<td class="align-center">' + statusTampil + '</td>' +
+        '<td>' + Utils.esc(c.username || '-') + '</td>' +
+        '<td class="align-center">' + UI.badge(st.label, st.warna) + '</td>' +
         '<td class="align-right">' +
         '<button type="button" class="btn btn-sm" data-hak-pelatih="' + Utils.esc(c.id) + '">Hak Akses</button> ' +
         '<button type="button" class="btn btn-sm btn-secondary" data-edit-pelatih="' + Utils.esc(c.id) + '">Edit</button> ' +
-        (punyaAkun
+        (st.kunci === 'siap' ? '' :
+          '<button type="button" class="btn btn-sm btn-primary" data-buat-akun-pelatih="' + Utils.esc(c.id) + '">Buat / Perbaiki Akun</button> ') +
+        (c.username
           ? '<button type="button" class="btn btn-sm btn-secondary" data-toggle-pelatih="' + Utils.esc(c.id) + '">' +
           (c.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button> ' +
           '<button type="button" class="btn btn-sm btn-secondary" data-reset-pelatih="' + Utils.esc(c.id) + '">Reset Kata Sandi</button> '
@@ -2919,7 +3158,7 @@ var EkskulPages = (function () {
       '<p class="page-subtitle">Akun pelatih dapat menginput penilaian untuk sekolah yang ditautkan padanya.</p></div>' +
       '<div class="page-actions"><button type="button" class="btn" data-tambah-pelatih>' + UI.icon('plus', 18) + 'Tambah Pelatih</button></div></div>' +
       UI.table([{ label: 'Nama Pelatih' }, { label: 'Kontak' }, { label: 'Sekolah yang Dilatih' },
-        { label: 'Nama Pengguna' }, { label: 'Status', align: 'center' }, { label: 'Aksi', align: 'right' }],
+        { label: 'Nama Pengguna' }, { label: 'Status Akun Login', align: 'center' }, { label: 'Aksi', align: 'right' }],
         rows, { empty: 'Belum ada pelatih ekskul.' }) +
       '</div>';
   }
@@ -2946,6 +3185,13 @@ var EkskulPages = (function () {
         EkskulStore.update('coaches', c.id, { status: c.status === 'nonaktif' ? 'aktif' : 'nonaktif' });
         Utils.toast('Status pelatih diperbarui.', 'success');
         refreshAktif(root);
+      });
+    });
+    root.querySelectorAll('[data-buat-akun-pelatih]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        perbaikiAkunEks('coaches', btn.getAttribute('data-buat-akun-pelatih'), function () {
+          refreshAktif(root);
+        });
       });
     });
     root.querySelectorAll('[data-reset-pelatih]').forEach(function (btn) {
@@ -3028,7 +3274,7 @@ var EkskulPages = (function () {
       var statusEl = host.querySelector('#ch-status');
       var status = statusEl ? statusEl.value : (existing ? (existing.status || 'aktif') : 'aktif');
 
-      function simpanDengan(hash, salt) {
+      function simpanDengan() {
         var payload = {
           nama: nama,
           kontak: kontak,
@@ -3036,23 +3282,38 @@ var EkskulPages = (function () {
           username: EkskulAuth.normalizeUsername(username),
           status: status
         };
-        if (hash) {
-          payload.password_hash = hash;
-          payload.password_salt = salt;
-        }
         if (existing) {
           EkskulStore.update('coaches', existing.id, payload);
           Utils.toast('Data pelatih diperbarui.', 'success');
-        } else {
-          EkskulStore.insert('coaches', payload);
-          Utils.toast('Pelatih ekskul ditambahkan.', 'success');
+          UI.closeModal('modal-form-pelatih');
+          if (onDone) onDone();
+          return;
         }
-        UI.closeModal('modal-form-pelatih');
-        if (onDone) onDone();
+        // Record pelatih dibuat lebih dulu (perlu id untuk menautkan akun),
+        // lalu akun login Supabase Auth-nya dibuat. Bila pembuatan akun
+        // gagal, record ikut dibatalkan agar tidak ada data setengah jadi.
+        var rekam = EkskulStore.insert('coaches', payload);
+        var tombolSimpan = host.querySelector('#ch-simpan');
+        if (tombolSimpan) {
+          tombolSimpan.disabled = true;
+          tombolSimpan.textContent = 'Menyimpan...';
+        }
+        EkskulAuth.terapkanSandi('coaches', rekam.id, password).then(function () {
+          Utils.toast('Pelatih ekskul ditambahkan.', 'success');
+          UI.closeModal('modal-form-pelatih');
+          if (onDone) onDone();
+        }).catch(function (e) {
+          EkskulStore.remove('coaches', rekam.id);
+          if (tombolSimpan) {
+            tombolSimpan.disabled = false;
+            tombolSimpan.textContent = 'Simpan';
+          }
+          err.textContent = (e && e.message) || 'Gagal membuat akun login pelatih.';
+        });
       }
 
       if (existing) {
-        simpanDengan(null, null);
+        simpanDengan();
         return;
       }
       var password = host.querySelector('#ch-password').value;
@@ -3060,10 +3321,7 @@ var EkskulPages = (function () {
         err.textContent = 'Kata sandi minimal 6 karakter.';
         return;
       }
-      var salt = EkskulAuth.makeSalt();
-      EkskulAuth.hash(password, salt).then(function (hash) {
-        simpanDengan(hash, salt);
-      });
+      simpanDengan();
     }));
   }
 
@@ -3109,36 +3367,37 @@ var EkskulPages = (function () {
     var rows = EkskulStore.all('students').sort(function (a, b) {
       return String(a.nama).localeCompare(String(b.nama));
     }).map(function (s) {
-      var punyaAkun = !!(s.username && s.password_hash);
-      var toneAkun = s.status === 'nonaktif' ? 'muted' : punyaAkun ? 'ok' : 'warn';
-      var labelAkun = s.status === 'nonaktif' ? 'Nonaktif' : punyaAkun ? 'Aktif' : 'Belum punya akun';
+      var punyaAkun = !!(s.username && (s.userId || s.akun_login === 'aktif' || s.password_hash));
+      var st = statusAkunLoginEks(s);
       return '<td>' + Utils.esc(s.id_siswa || '-') + '</td>' +
         '<td><b>' + Utils.esc(s.nama) + '</b></td>' +
         '<td>' + Utils.esc(s.kelas) + '</td>' +
         '<td>' + Utils.esc(EkskulData.namaSekolah(s.sekolah_id)) + '</td>' +
         '<td>' + Utils.esc(s.jk || '-') + '</td>' +
         '<td class="align-center">' + Utils.esc(s.usia) + '</td>' +
-        '<td>' + Utils.esc(punyaAkun ? s.username : '-') + '</td>' +
-        '<td class="align-center">' + UI.badge(labelAkun, toneAkun) + '</td>' +
+        '<td>' + Utils.esc(s.username || '-') + '</td>' +
+        '<td class="align-center">' + UI.badge(st.label, st.warna) + '</td>' +
         '<td class="align-right">' +
+        (st.kunci === 'siap'
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-edit-akun-siswa="' + Utils.esc(s.id) + '">Edit Akun</button> '
+          : '<button type="button" class="btn btn-sm btn-primary" data-buat-akun-siswa="' + Utils.esc(s.id) + '">Buat / Perbaiki Akun</button> ') +
         (punyaAkun
-          ? '<button type="button" class="btn btn-sm btn-secondary" data-edit-akun-siswa="' + Utils.esc(s.id) + '">Edit Akun</button> ' +
-          '<button type="button" class="btn btn-sm btn-secondary" data-toggle-siswa="' + Utils.esc(s.id) + '">' +
+          ? '<button type="button" class="btn btn-sm btn-secondary" data-toggle-siswa="' + Utils.esc(s.id) + '">' +
           (s.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button> ' +
           '<button type="button" class="btn btn-sm btn-secondary" data-reset-siswa="' + Utils.esc(s.id) + '">Reset Kata Sandi</button> '
-          : '<button type="button" class="btn btn-sm" data-buat-akun-siswa="' + Utils.esc(s.id) + '">Buat Akun</button> ') +
+          : '') +
         '<button type="button" class="btn btn-sm btn-secondary" data-edit-siswa="' + Utils.esc(s.id) + '">Edit / Pindah</button> ' +
         '<button type="button" class="btn btn-sm btn-danger" data-hapus-siswa="' + Utils.esc(s.id) + '">Hapus</button>' +
         '</td>';
     });
     return '<div class="card mt-2">' +
       '<div class="page-head"><div><h2 class="page-title">Siswa/Siswi</h2>' +
-        '<p class="page-subtitle">Siswa tanpa akun diberi status "Belum punya akun" — Superadmin bisa membuat akun login lewat tombol Buat Akun.</p></div>' +
+        '<p class="page-subtitle">Siswa tanpa akun diberi status "Belum punya akun login" - Superadmin bisa membuat akun login lewat tombol Buat / Perbaiki Akun.</p></div>' +
       '<div class="page-actions"><button type="button" class="btn" data-tambah-siswa>' + UI.icon('plus', 18) + 'Tambah Siswa</button></div></div>' +
       UI.table([
         { label: 'ID' }, { label: 'Nama' }, { label: 'Kelas' }, { label: 'Sekolah' },
         { label: 'JK' }, { label: 'Usia', align: 'center' }, { label: 'Nama Pengguna' },
-        { label: 'Akun', align: 'center' }, { label: 'Aksi', align: 'right' }
+        { label: 'Status Akun Login', align: 'center' }, { label: 'Aksi', align: 'right' }
       ], rows, { empty: 'Belum ada siswa terdaftar.' }) +
       '</div>';
   }
@@ -3196,14 +3455,16 @@ var EkskulPages = (function () {
   // Buat / edit akun login siswa (nama pengguna + kata sandi) oleh Superadmin.
   function modalAkunSiswa(siswa, onDone) {
     if (!siswa) return;
-    var baru = !(siswa.username && siswa.password_hash);
+    var baru = !siswa.username;
+    // Belum punya akun Auth (atau belum ditautkan) - kata sandi wajib dibuat.
+    var perluAkunBaru = !siswa.userId && siswa.akun_login !== 'aktif';
     var body = '<p class="hint-kecil">ID siswa <b>' + Utils.esc(siswa.id_siswa || '-') + '</b> juga bisa dipakai untuk masuk selain nama pengguna.</p>' +
       '<div class="field"><label class="label" for="sa-username">Nama Pengguna <span class="req">*</span></label>' +
       '<input class="input" type="text" id="sa-username" autocomplete="off" value="' + Utils.esc(baru ? '' : siswa.username) + '"></div>' +
-      '<div class="field"><label class="label" for="sa-password">Kata Sandi <span class="req">*</span></label>' +
-      '<div class="pw-wrap"><input class="input" type="password" id="sa-password" autocomplete="new-password"' + (baru ? '' : ' placeholder="Kosongkan bila tidak diganti"') + '>' +
+      '<div class="field"><label class="label" for="sa-password">Kata Sandi' + (perluAkunBaru || baru ? ' <span class="req">*</span>' : '') + '</label>' +
+      '<div class="pw-wrap"><input class="input" type="password" id="sa-password" autocomplete="new-password"' + (baru || perluAkunBaru ? '' : ' placeholder="Kosongkan bila tidak diganti"') + '>' +
       '<button type="button" class="pw-toggle" data-pw-toggle="sa-password">Lihat</button></div>' +
-      '<div class="help">Minimal 6 karakter' + (baru ? '.' : ', atau kosongkan bila tidak ingin mengganti.') + '</div></div>' +
+      '<div class="help">Minimal 6 karakter' + (perluAkunBaru && !baru ? '. Kosongkan untuk membuat kata sandi sementara otomatis.' : (baru ? '.' : ', atau kosongkan bila tidak ingin mengganti.')) + '</div></div>' +
       (baru
         ? '<div class="field"><label class="label" for="sa-password2">Ulangi Kata Sandi <span class="req">*</span></label>' +
         '<input class="input" type="password" id="sa-password2" autocomplete="new-password"></div>'
@@ -3241,6 +3502,35 @@ var EkskulPages = (function () {
           err.textContent = 'Kata sandi wajib diisi.';
           return;
         }
+        if (perluAkunBaru) {
+          // Akun login belum ada: buatkan kata sandi sementara otomatis
+          // (ditampilkan satu kali, wajib diganti saat login pertama).
+          var sandiTmp = AkunAuth.sandiSementara();
+          if (baru) patch.status = 'aktif';
+          var tombolTmp = host.querySelector('#sa-simpan');
+          if (tombolTmp) {
+            tombolTmp.disabled = true;
+            tombolTmp.textContent = 'Menyimpan...';
+          }
+          EkskulAuth.terapkanSandi('students', siswa.id, sandiTmp, patch, { sandiSementara: true }).then(function () {
+            EkskulStore.update('students', siswa.id, patch);
+            UI.closeModal('modal-akun-siswa');
+            if (onDone) onDone();
+            tampilkanSementara([{
+              nama: siswa.nama || siswa.username,
+              username: patch.username || siswa.username,
+              role: 'Siswa',
+              sandi: sandiTmp
+            }]);
+          }).catch(function (e) {
+            if (tombolTmp) {
+              tombolTmp.disabled = false;
+              tombolTmp.textContent = 'Simpan';
+            }
+            err.textContent = (e && e.message) || 'Gagal membuat akun login.';
+          });
+          return;
+        }
         simpan();
         return;
       }
@@ -3253,12 +3543,23 @@ var EkskulPages = (function () {
         err.textContent = 'Ketikan kata sandi tidak sama.';
         return;
       }
-      var salt = EkskulAuth.makeSalt();
-      EkskulAuth.hash(password, salt).then(function (hash) {
-        patch.password_hash = hash;
-        patch.password_salt = salt;
-        if (baru) patch.status = 'aktif';
+      // Buat/perbarui akun login Supabase Auth + tautan data.userId, lalu
+      // tulis hash lokal - satu langkah atomik. Bila gagal, tidak ada
+      // perubahan yang tersimpan.
+      if (baru) patch.status = 'aktif';
+      var tombolSimpan = host.querySelector('#sa-simpan');
+      if (tombolSimpan) {
+        tombolSimpan.disabled = true;
+        tombolSimpan.textContent = 'Menyimpan...';
+      }
+      EkskulAuth.terapkanSandi('students', siswa.id, password, patch).then(function () {
         simpan();
+      }).catch(function (e) {
+        if (tombolSimpan) {
+          tombolSimpan.disabled = false;
+          tombolSimpan.textContent = 'Simpan';
+        }
+        err.textContent = (e && e.message) || 'Gagal menyimpan akun login.';
       });
     }));
   }
@@ -3369,15 +3670,25 @@ var EkskulPages = (function () {
       }
       var item = EkskulStore.find(collection, id);
       if (!item) return;
-      var salt = item.password_salt || EkskulAuth.makeSalt();
-      EkskulAuth.hash(p1, salt).then(function (hash) {
-        EkskulStore.update(collection, id, {
-          password_hash: hash,
-          password_salt: salt
-        });
-        Utils.toast('Kata sandi berhasil direset.', 'success');
+      var tombolRp = host.querySelector('#rp-simpan');
+      if (tombolRp) {
+        tombolRp.disabled = true;
+        tombolRp.textContent = 'Menyimpan...';
+      }
+      // Reset kata sandi sekaligus membuat/memperbarui akun Supabase Auth dan
+      // menautkan data.userId - akun yang belum punya akun login pun langsung
+      // bisa dipakai masuk setelah ini.
+      EkskulAuth.terapkanSandi(collection, id, p1).then(function () {
+        EkskulData.catatAktivitas('Reset kata sandi', item.nama || id, collection);
+        Utils.toast('Kata sandi berhasil direset dan akun login diperbarui.', 'success');
         UI.closeModal('modal-reset-password');
         if (onDone) onDone();
+      }).catch(function (e) {
+        if (tombolRp) {
+          tombolRp.disabled = false;
+          tombolRp.textContent = 'Simpan';
+        }
+        err.textContent = (e && e.message) || 'Gagal menyimpan kata sandi.';
       });
     }));
   }
@@ -3980,12 +4291,7 @@ var EkskulPages = (function () {
     var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     var pwd = '';
     for (var i = 0; i < 8; i++) pwd += chars.charAt(Math.floor(Math.random() * chars.length));
-    var salt = EkskulAuth.makeSalt();
-    EkskulAuth.hash(pwd, salt).then(function (hash) {
-      EkskulStore.update(collection, id, {
-        password_hash: hash,
-        password_salt: salt
-      });
+    EkskulAuth.terapkanSandi(collection, id, pwd).then(function () {
       EkskulData.catatAktivitas('Reset kata sandi', item.nama || id, collection);
       var host = document.getElementById('modal-host');
       host.innerHTML = UI.modalShell('modal-reset-sekali', 'Kata Sandi Baru',
@@ -3996,6 +4302,8 @@ var EkskulPages = (function () {
         '<button type="button" class="btn" data-modal-close="modal-reset-sekali">Tutup</button>');
       UI.openModal('modal-reset-sekali');
       if (onDone) onDone();
+    }).catch(function (e) {
+      Utils.toast((e && e.message) || 'Gagal membuat kata sandi baru.', 'danger');
     });
   }
 
@@ -4058,10 +4366,10 @@ var EkskulPages = (function () {
       btn.addEventListener('click', function () {
         var t = EkskulStore.find('teachers', btn.getAttribute('data-pu-setujui-guru'));
         if (!t) return;
-        EkskulStore.update('teachers', t.id, { status: 'aktif' });
-        EkskulData.catatAktivitas('Setujui pendaftaran guru', t.nama, 'sekolah: ' + EkskulData.namaSekolah(t.sekolah_id));
-        Utils.toast('Pendaftaran guru disetujui.', 'success');
-        refreshAktif(root);
+        // Persetujuan sekaligus menyiapkan akun login Supabase Auth-nya.
+        setujuiDenganAkun('teachers', t.id, function () {
+          refreshAktif(root);
+        });
       });
     });
     root.querySelectorAll('[data-pu-tolak-guru]').forEach(function (btn) {
@@ -4239,10 +4547,10 @@ var EkskulPages = (function () {
       btn.addEventListener('click', function () {
         var sx = EkskulStore.find('students', btn.getAttribute('data-pu-setujui-siswa'));
         if (!sx) return;
-        EkskulStore.update('students', sx.id, { status: 'aktif' });
-        EkskulData.catatAktivitas('Setujui pendaftaran siswa', sx.nama, sx.id_siswa || '');
-        Utils.toast('Pendaftaran siswa disetujui.', 'success');
-        refreshAktif(root);
+        // Persetujuan sekaligus menyiapkan akun login Supabase Auth-nya.
+        setujuiDenganAkun('students', sx.id, function () {
+          refreshAktif(root);
+        });
       });
     });
     root.querySelectorAll('[data-pu-toggle-siswa]').forEach(function (btn) {

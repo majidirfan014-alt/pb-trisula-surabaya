@@ -49,8 +49,12 @@ var Auth = (function () {
     return Promise.resolve(fallbackHash(payload));
   }
 
+  // Bentuk bersih nama pengguna: trim + huruf kecil + tanpa spasi.
+  // HARUS sama dengan AkunAuth.normalisasiUsername (js/akun-auth.js) supaya
+  // pencocokan login, pemeriksaan keunikan, dan pemetaan email internal tidak
+  // pernah berbeda. "Cita  Hati", "cita hati", dan "Cita Hati" = satu akun.
   function normalizeUsername(value) {
-    return String(value || '').trim().toLowerCase();
+    return String(value || '').trim().toLowerCase().replace(/\s+/g, '');
   }
 
   function saveSession(user) {
@@ -169,34 +173,130 @@ var Auth = (function () {
         if (typeof SupabaseAuth === 'undefined' || !SupabaseAuth || !SupabaseAuth.login) {
           throw new Error('Modul autentikasi tidak tersedia. Muat ulang halaman.');
         }
-        return SupabaseAuth.login(uname, password).then(function (hasil) {
-          var user = Store.findOne('users', function (u) {
-            return normalizeUsername(u.username) === uname;
-          });
-          if (user) {
-            saveSession(user);
-            return user;
-          }
-          // Akun yang dibuat lewat Supabase Auth tetapi belum punya record
-          // lokal. Peran diambil dari tabel profil (RLS hanya mengizinkan
-          // membaca profil miliknya sendiri). JANGAN memberi hak
-          // superadmin secara otomatis - itu akan membuka akses penuh
-          // untuk siapa pun yang berhasil login.
-          return SupabaseAuth.profilSaya().then(function (p) {
-            var peran = (p && p.peran) ? p.peran : 'atlet';
-            var user = {
-              id: (p && p.id) || hasil.userId || ('usr_' + uname),
-              nama: (p && p.nama) || uname,
-              username: uname,
-              role: peran === 'superadmin' ? 'pelatih_kepala' : peran,
-              id_atlet: (p && p.idatlet) || null,
-              status: (p && p.status) || 'aktif'
-            };
-            saveSession(user);
-            return user;
+        // Login memakai ID atlet (TRS001) - ubah dulu menjadi nama
+        // penggunanya lewat jalur server (bukan membuka tabel profil ke anon).
+        return siapkanIdentitas(uname).then(function (kunci) {
+          return SupabaseAuth.login(kunci, password).then(function (hasil) {
+            return selesaikanLogin(kunci, hasil);
+          }, function (e) {
+            // Percobaan ulang hanya untuk masukan yang menyerupai ID atlet
+            // (TRS...) - bukan untuk setiap salah kata sandi.
+            if (kunci !== uname || !/^trs/i.test(uname)) return Promise.reject(e);
+            return siapkanIdentitas(uname, true).then(function (kunci2) {
+              if (!kunci2 || kunci2 === kunci) return Promise.reject(e);
+              return SupabaseAuth.login(kunci2, password).then(function (hasil) {
+                return selesaikanLogin(kunci2, hasil);
+              });
+            });
           });
         });
       });
+    });
+  }
+
+  // Nama pengguna final untuk percobaan login. Bila masukan berupa ID atlet
+  // (TRS001) yang berbeda dari nama penggunanya, ID itu diterjemahkan lebih
+  // dulu. Gagal menerjemahkan = pakai masukan apa adanya.
+  function siapkanIdentitas(uname, dipaksa) {
+    var bentukId = /^trs-?\d+$/i.test(uname);
+    if (!bentukId && !dipaksa) return Promise.resolve(uname);
+    if (typeof AkunAuth === 'undefined' || !AkunAuth || !AkunAuth.resolveLogin) {
+      return Promise.resolve(uname);
+    }
+    return AkunAuth.resolveLogin(uname).then(function (hasil) {
+      return hasil || uname;
+    }, function () {
+      return uname;
+    });
+  }
+
+  // Setelah Supabase Auth menerima kata sandi: periksa status akun, tautkan
+  // pemilik bila perlu, lalu buat sesi. Semua pesan dalam Bahasa Indonesia
+  // dan tidak membocorkan data akun lain (Langkah 4).
+  function selesaikanLogin(uname, hasil) {
+    var meta = (hasil && hasil.meta) || {};
+    var user = Store.findOne('users', function (u) {
+      return normalizeUsername(u.username) === uname ||
+        (hasil && hasil.userId && u.userId === hasil.userId);
+    });
+    // Penanda "menunggu" di metadata akun hanya berlaku bila catatan lokal
+    // tidak menyatakan lain (mis. sudah disetujui pengelola).
+    if (!user && meta.akun_login === 'menunggu') {
+      throw new Error('Akun menunggu persetujuan. Silakan tunggu pengelola menyetujui akun Anda.');
+    }
+    if (user) {
+      if (user.akun_login === 'menunggu') {
+        throw new Error('Akun menunggu persetujuan. Silakan tunggu pengelola menyetujui akun Anda.');
+      }
+      if (user.status === 'nonaktif' || user.status === 'berhenti') {
+        throw new Error('Akun dinonaktifkan, hubungi pengelola.');
+      }
+      // Akun lama bisa saja belum punya penanda pemilik. Tautkan sekarang
+      // supaya RLS (peran_saya()) mengenali perannya di perangkat ini.
+      if (!user.userId && hasil && hasil.userId) {
+        Store.update('users', user.id, { userId: hasil.userId, akun_login: 'aktif' });
+        user = Store.find('users', user.id) || user;
+      }
+      if (user.sandi_belum_diatur || user.wajib_ganti_sandi || meta.wajib_ganti_sandi) {
+        return {
+          perluAturSandi: true,
+          sandiSementara: !!(user.wajib_ganti_sandi || meta.wajib_ganti_sandi),
+          userId: user.id,
+          nama: user.nama,
+          username: user.username,
+          role: user.role
+        };
+      }
+      saveSession(user);
+      return user;
+    }
+    // Belum ada record pengguna lokal (perangkat baru). Peran & status dibaca
+    // dari tabel profil miliknya sendiri (RLS hanya mengizinkan diri sendiri).
+    return SupabaseAuth.profilSaya().then(function (p) {
+      if (!p) throw new Error('Akun belum siap, hubungi pengelola.');
+      if (p.status === 'menunggu') {
+        throw new Error('Akun menunggu persetujuan. Silakan tunggu pengelola menyetujui akun Anda.');
+      }
+      if (p.status === 'nonaktif' || p.status === 'berhenti') {
+        throw new Error('Akun dinonaktifkan, hubungi pengelola.');
+      }
+      var peran = (p && p.peran) ? p.peran : 'atlet';
+      var user = {
+        id: (p && p.id) || (hasil && hasil.userId) || ('usr_' + uname),
+        nama: (p && p.nama) || uname,
+        username: uname,
+        role: peran === 'superadmin' ? 'pelatih_kepala' : peran,
+        id_atlet: (p && p.idatlet) || null,
+        status: (p && p.status) || 'aktif'
+      };
+      if (!p.id) throw new Error('Akun belum siap, hubungi pengelola.');
+      // Catat record lokal supaya menu "Ganti Kata Sandi" & RLS berfungsi.
+      try {
+        if (!Store.find('users', user.id)) {
+          Store.insert('users', {
+            id: user.id,
+            nama: user.nama,
+            username: user.username,
+            role: user.role,
+            id_atlet: user.id_atlet,
+            userId: (hasil && hasil.userId) || null,
+            akun_login: 'aktif',
+            status: user.status
+          });
+        }
+      } catch (e2) {}
+      if (meta.wajib_ganti_sandi) {
+        return {
+          perluAturSandi: true,
+          sandiSementara: true,
+          userId: user.id,
+          nama: user.nama,
+          username: user.username,
+          role: user.role
+        };
+      }
+      saveSession(user);
+      return user;
     });
   }
 
@@ -207,10 +307,17 @@ var Auth = (function () {
       return normalizeUsername(u.username) === uname;
     });
     if (!user) {
-      throw new Error('ID/nama pengguna atau kata sandi salah.');
+      // Mungkin yang diketik ID atlet (TRS001), bukan nama pengguna.
+      return siapkanIdentitas(uname).then(function (kunci) {
+        if (kunci === uname) throw new Error('Nama pengguna atau kata sandi salah.');
+        return loginLama(kunci, password);
+      });
     }
-    if (user.status === 'nonaktif') {
-      throw new Error('Akun Anda dinonaktifkan. Hubungi pelatih kepala.');
+    if (user.akun_login === 'menunggu') {
+      throw new Error('Akun menunggu persetujuan. Silakan tunggu pengelola menyetujui akun Anda.');
+    }
+    if (user.status === 'nonaktif' || user.status === 'berhenti') {
+      throw new Error('Akun dinonaktifkan, hubungi pengelola.');
     }
     // Akun yang belum memiliki kata sandi (hasil seed/migrasi) diarahkan ke
     // alur "Atur kata sandi baru" alih-alih ditolak.
@@ -225,7 +332,7 @@ var Auth = (function () {
     }
     return hashPassword(password, user.password_salt).then(function (hash) {
       if (hash !== user.password_hash) {
-        throw new Error('ID/nama pengguna atau kata sandi salah.');
+        throw new Error('Nama pengguna atau kata sandi salah.');
       }
       saveSession(user);
       return user;
@@ -258,25 +365,96 @@ var Auth = (function () {
     return Promise.resolve(1);
   }
 
-  // Atur kata sandi pertama untuk akun yang dibuat tanpa kata sandi
-  // (flag sandi_belum_diatur). Sekali diatur, flag dibersihkan.
-  function aturSandiAwal(userId, newPassword) {
+  // Mengganti kata sandi sebuah akun. Kata sandi ditulis ke DUA tempat
+  // sekaligus - Supabase Auth (yang benar-benar dipakai saat login) dan hash
+  // lokal - supaya keduanya tidak pernah tidak sinkron.
+  //
+  // Sekaligus memperbaiki akun lama: bila akun Supabase Auth-nya belum ada,
+  // AkunAuth.siapkanAkun membuatnya, lalu menautkan profil.userId sehingga
+  // RLS (peran_saya()) mengenali pemiliknya.
+  //
+  // opsi.sandiSementara = true menandai akun "wajib ganti kata sandi saat
+  // login pertama" (dipakai kata sandi sementara hasil backfill).
+  function terapkanSandi(userId, newPassword, opsi) {
+    opsi = opsi || {};
     var user = Store.find('users', userId);
     if (!user) return Promise.reject(new Error('Pengguna tidak ditemukan.'));
-    if (!user.sandi_belum_diatur && user.password_hash) {
-      return Promise.reject(new Error('Akun ini sudah memiliki kata sandi.'));
-    }
     if (String(newPassword || '').length < 6) {
       return Promise.reject(new Error('Kata sandi minimal 6 karakter.'));
     }
     var salt = makeSalt();
     return hashPassword(newPassword, salt).then(function (hash) {
-      Store.update('users', userId, {
-        password_hash: hash,
-        password_salt: salt,
-        sandi_belum_diatur: false
+      return AkunAuth.siapkanAkun({
+        username: user.username,
+        passwordBaru: newPassword,
+        passwordSementara: !!opsi.sandiSementara,
+        role: user.role,
+        nama: user.nama,
+        idSiswa: user.id_atlet || '',
+        profil: {
+          id: user.id,
+          username: user.username,
+          nama: user.nama,
+          peran: peranProfil(user.role),
+          idAtlet: user.id_atlet || null,
+          status: user.status || 'aktif'
+        },
+        simpanLokal: function (uid) {
+          return Promise.resolve(Store.update('users', userId, {
+            password_hash: hash,
+            password_salt: salt,
+            userId: uid,
+            akun_login: 'aktif',
+            sandi_belum_diatur: false,
+            wajib_ganti_sandi: !!opsi.sandiSementara
+          }));
+        }
+      }).then(function () {
+        return true;
       });
-      return true;
+    });
+  }
+
+  // Atur kata sandi pertama untuk akun yang dibuat tanpa kata sandi
+  // (flag sandi_belum_diatur) atau yang memakai kata sandi sementara
+  // (flag wajib_ganti_sandi). Sekali diatur, flag dibersihkan.
+  //
+  // Memakai jalur mandiri SupabaseAuth.gantiSandi (/auth/v1/user) - cukup
+  // dengan sesi pemiliknya sendiri, TIDAK memerlukan hak pengelola.
+  function aturSandiAwal(userId, newPassword) {
+    var user = Store.find('users', userId);
+    if (!user) return Promise.reject(new Error('Pengguna tidak ditemukan.'));
+    if (String(newPassword || '').length < 6) {
+      return Promise.reject(new Error('Kata sandi minimal 6 karakter.'));
+    }
+    if (!user.sandi_belum_diatur && !user.wajib_ganti_sandi && user.password_hash) {
+      return Promise.reject(new Error('Akun ini sudah memiliki kata sandi.'));
+    }
+    return gantiSandiMandiri(user, newPassword);
+  }
+
+  // Ganti kata sandi milik sendiri: tulis ke Supabase Auth (jalur mandiri)
+  // lalu samakan hash lokal. Bila akun Auth-nya belum ada (login lama),
+  // cukup hash lokal; pengelola nanti melengkapi lewat "Buat atau Perbaiki".
+  function gantiSandiMandiri(user, newPassword) {
+    var janji = (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && SupabaseAuth.gantiSandi)
+      ? SupabaseAuth.gantiSandi(newPassword).catch(function (e) {
+          if (user.userId) throw e;
+          return true;
+        })
+      : Promise.resolve(true);
+    return janji.then(function () {
+      var salt = user.password_salt || makeSalt();
+      return hashPassword(newPassword, salt).then(function (hash) {
+        Store.update('users', user.id, {
+          password_hash: hash,
+          password_salt: salt,
+          sandi_belum_diatur: false,
+          wajib_ganti_sandi: false,
+          akun_login: 'aktif'
+        });
+        return true;
+      });
     });
   }
 
@@ -300,47 +478,147 @@ var Auth = (function () {
   function changePassword(userId, oldPassword, newPassword) {
     var user = Store.find('users', userId);
     if (!user) return Promise.reject(new Error('Pengguna tidak ditemukan.'));
+    if (String(newPassword || '').length < 6) {
+      return Promise.reject(new Error('Kata sandi minimal 6 karakter.'));
+    }
+    // Kata sandi lama boleh cocok terhadap hash lokal ATAU terhadap Supabase
+    // Auth: pada akun lama hasil migrasi keduanya bisa tidak sinkron, dan yang
+    // benar-benar dipakai saat login adalah Supabase Auth.
     return hashPassword(oldPassword, user.password_salt).then(function (hash) {
-      if (hash !== user.password_hash) throw new Error('Kata sandi lama salah.');
-      return hashPassword(newPassword, user.password_salt).then(function (newHash) {
-        Store.update('users', userId, { password_hash: newHash });
-        return true;
-      });
+      if (hash === user.password_hash) return true;
+      return AkunAuth.cocokSandi(user.username, oldPassword);
+    }).then(function (cocok) {
+      if (!cocok) throw new Error('Kata sandi lama salah.');
+      return gantiSandiMandiri(user, newPassword);
     });
   }
 
-  function resetPassword(userId, newPassword) {
-    var user = Store.find('users', userId);
-    if (!user) return Promise.reject(new Error('Pengguna tidak ditemukan.'));
-    return hashPassword(newPassword, user.password_salt).then(function (hash) {
-      Store.update('users', userId, { password_hash: hash });
-      return true;
-    });
+  function resetPassword(userId, newPassword, opsi) {
+    return terapkanSandi(userId, newPassword, opsi);
   }
 
-  function createUser(payload) {
+  // Peran aplikasi -> peran di tabel profil (kolom peran dibatasi constraint:
+  // superadmin | asisten | atlet). Pelatih Kepala = Superadmin di tabel profil.
+  function peranProfil(role) {
+    if (role === 'pelatih_kepala') return 'superadmin';
+    if (role === 'asisten') return 'asisten';
+    return 'atlet';
+  }
+
+  // Validasi bersama untuk semua jalur pembuatan akun (menu Pengguna maupun
+  // pendaftaran). Mengembalikan bentuk bersih username atau melempar Error.
+  function validasiAkunBaru(payload) {
+    var uname = normalizeUsername(payload && payload.username);
+    if (!uname) throw new Error('Nama pengguna wajib diisi.');
+    if (uname.length < 4) throw new Error('ID login minimal 4 karakter.');
+    if (!String((payload && payload.nama) || '').trim()) throw new Error('Nama wajib diisi.');
+    if (!payload.role) throw new Error('Peran wajib dipilih.');
+    if (!CONFIG.ROLE_LABEL || !CONFIG.ROLE_LABEL[payload.role]) {
+      throw new Error('Peran tidak dikenal.');
+    }
+    if (String(payload.password || '').length < 6) throw new Error('Kata sandi minimal 6 karakter.');
+    // Keunikan diperiksa pada bentuk bersih SEKALIGUS bentuk email internal,
+    // sehingga "budi", "Budi ", dan "bu di" tidak dianggap akun berbeda yang
+    // justru menunjuk ke email login yang sama.
+    var bentrok = Store.findOne('users', function (u) {
+      return normalizeUsername(u.username) === uname ||
+        AkunAuth.emailDari(u.username) === AkunAuth.emailDari(uname);
+    });
+    if (bentrok) throw new Error('Nama pengguna sudah dipakai.');
+    return uname;
+  }
+
+  // opsi.akunLogin:
+  //   'wajib' (default) - akun Supabase Auth HARUS berhasil dibuat. Bila gagal,
+  //                       seluruh proses dibatalkan (tidak ada data setengah
+  //                       jadi). Dipakai menu Pengguna Superadmin.
+  //   'nanti'           - dipakai pendaftaran publik. Catatan dibuat lebih
+  //                       dulu; akun Auth dibuat lewat AkunAuth.daftar (tanpa
+  //                       JWT pengelola) dan menunggu persetujuan pengelola.
+  // opsi.sandiSementara = true -> akun ditandai "wajib ganti kata sandi saat
+  //                       login pertama" (kata sandi sementara hasil backfill).
+  function createUser(payload, opsi) {
+    opsi = opsi || {};
+    var modeAkun = opsi.akunLogin === 'nanti' ? 'nanti' : 'wajib';
     return Store.init().then(function () {
-      var uname = normalizeUsername(payload.username);
-      if (!uname) throw new Error('Nama pengguna wajib diisi.');
-      if (String(payload.password || '').length < 6) throw new Error('Kata sandi minimal 6 karakter.');
-      var exists = Store.findOne('users', function (u) {
-        return normalizeUsername(u.username) === uname;
-      });
-      if (exists) throw new Error('Nama pengguna sudah dipakai.');
+      var uname = validasiAkunBaru(payload);
       var salt = makeSalt();
       return hashPassword(payload.password, salt).then(function (hash) {
-        return Store.insert('users', {
-          nama: payload.nama,
+        var idBaru = Utils.uid('users');
+        function catatLokal(userId) {
+          return Promise.resolve(Store.insert('users', {
+            id: idBaru,
+            nama: payload.nama,
+            username: uname,
+            role: payload.role,
+            id_atlet: payload.id_atlet || null,
+            userId: userId || null,
+            akun_login: userId ? 'aktif' : 'menunggu',
+            password_hash: hash,
+            password_salt: salt,
+            wajib_ganti_sandi: !!opsi.sandiSementara,
+            status: payload.status || 'aktif',
+            no_hp: payload.no_hp || '',
+            foto: payload.foto || ''
+          }));
+        }
+
+        if (modeAkun === 'nanti') {
+          return catatLokal(null).then(function () {
+            return Store.find('users', idBaru);
+          });
+        }
+
+        // Urutan atomik: akun Supabase Auth -> tautan profil -> catatan lokal.
+        // Bila pembuatan akun GAGAL, tidak ada data lokal yang tertulis.
+        return AkunAuth.siapkanAkun({
           username: uname,
+          passwordBaru: payload.password,
+          passwordSementara: !!opsi.sandiSementara,
           role: payload.role,
-          id_atlet: payload.id_atlet || null,
-          password_hash: hash,
-          password_salt: salt,
-          status: payload.status || 'aktif',
-          no_hp: payload.no_hp || '',
-          foto: payload.foto || ''
+          nama: payload.nama,
+          idSiswa: payload.id_atlet || '',
+          profil: {
+            id: idBaru,
+            username: uname,
+            nama: payload.nama,
+            peran: peranProfil(payload.role),
+            idAtlet: payload.id_atlet || null,
+            status: payload.status || 'aktif'
+          },
+          simpanLokal: catatLokal
+        }).then(function () {
+          return Store.find('users', idBaru);
         });
       });
+    });
+  }
+
+  // Membuat akun Supabase Auth untuk pendaftaran mandiri (tanpa JWT
+  // pengelola) lewat aksi 'daftar' Edge Function yang dibatasi laju.
+  // Akun dibuat dengan kata sandi yang diketik pendaftar, tetapi tetap
+  // berstatus "menunggu persetujuan" sampai pengelola mengaktifkannya.
+  // Gagal membuat akun TIDAK menggagalkan pendaftaran - pengelola tetap
+  // dapat mengaktifkan lewat "Buat atau Perbaiki Akun Login".
+  function daftarAkunPublik(user, opsi) {
+    opsi = opsi || {};
+    if (typeof AkunAuth === 'undefined' || !AkunAuth || !AkunAuth.daftar) {
+      return Promise.resolve(false);
+    }
+    return AkunAuth.daftar({
+      username: user.username,
+      passwordBaru: opsi.password,
+      role: user.role,
+      nama: user.nama,
+      recordId: user.id,
+      idAtlet: user.id_atlet || '',
+      status: user.status || 'aktif',
+      menunggu: opsi.menunggu !== false
+    }).then(function (r) {
+      Store.update('users', user.id, { userId: r.userId, akun_login: 'menunggu' });
+      return true;
+    }, function () {
+      return false;
     });
   }
 
@@ -353,7 +631,11 @@ var Auth = (function () {
       status: 'aktif',
       no_hp: payload.no_hp,
       foto: payload.foto
-    }).then(function (user) {
+    // Pendaftaran publik: catatan dibuat lebih dulu, lalu akun Auth-nya
+    // dibuat lewat aksi 'daftar' (kata sandi milik pendaftar). Status tetap
+    // "menunggu persetujuan" sampai pengelola mengaktifkan lewat menu
+    // Pengguna -> "Buat atau Perbaiki Akun Login".
+    }, { akunLogin: 'nanti' }).then(function (user) {
       var bmi = Utils.bmi(payload.tinggi, payload.berat);
       var athlete = Store.insert('athletes', {
         id_atlet: Store.nextAthleteId(),
@@ -384,7 +666,12 @@ var Auth = (function () {
         athlete_id: athlete.id,
         foto: athlete.foto
       });
-      return athlete;
+      return daftarAkunPublik(Store.find('users', user.id) || user, {
+        password: payload.password,
+        menunggu: true
+      }).then(function () {
+        return athlete;
+      });
     });
   }
 
@@ -399,7 +686,7 @@ var Auth = (function () {
       status: 'aktif',
       no_hp: payload.no_hp || '',
       foto: payload.foto || ''
-    }).then(function (user) {
+    }, { akunLogin: 'nanti' }).then(function (user) {
       return Store.update('users', user.id, {
         tgl_lahir: payload.tgl_lahir || '',
         alamat: payload.alamat || '',
@@ -407,6 +694,13 @@ var Auth = (function () {
         sertifikat: payload.sertifikat || [],
         ijazah: payload.ijazah || null,
         dok_kualifikasi_jenis: payload.dok_kualifikasi_jenis || ''
+      }).then(function (tersimpan) {
+        return daftarAkunPublik(Store.find('users', user.id) || user, {
+          password: payload.password,
+          menunggu: true
+        }).then(function () {
+          return tersimpan;
+        });
       });
     });
   }
@@ -806,8 +1100,10 @@ var Auth = (function () {
     require: require,
     changePassword: changePassword,
     resetPassword: resetPassword,
+    terapkanSandi: terapkanSandi,
     aturSandiAwal: aturSandiAwal,
     createUser: createUser,
+    daftarAkunPublik: daftarAkunPublik,
     registerAthlete: registerAthlete,
     registerAsisten: registerAsisten,
     migrasiAkunAdmin: migrasiAkunAdmin,

@@ -37,7 +37,7 @@ var PagesCoach = (function () {
       UI.field({ name: 'alamat', label: 'Alamat Rumah', type: 'textarea', rows: 2, value: a.alamat, placeholder: 'Nama jalan, nomor rumah, kelurahan, kecamatan, kota', help: 'Opsional.' }) +
       '<div class="form-grid cols-2">' +
       UI.field({ name: 'username', label: 'ID Login', required: !isEdit, value: a.username || (a.id_atlet ? a.id_atlet.toLowerCase() : ''), help: isEdit ? 'Tidak dapat diubah.' : 'Kosongkan untuk memakai ID atlet otomatis.', disabled: isEdit }) +
-      UI.field({ name: 'password', label: isEdit ? 'Kata Sandi Baru (opsional)' : 'Kata Sandi', type: 'password', required: !isEdit, value: '', help: isEdit ? 'Biarkan kosong bila tidak diubah.' : 'Minimal 6 karakter.' }) +
+      UI.field({ name: 'password', label: isEdit ? 'Kata Sandi Baru (opsional)' : 'Kata Sandi (opsional)', type: 'password', required: false, value: '', help: isEdit ? 'Biarkan kosong bila tidak diubah.' : 'Minimal 6 karakter. Kosongkan untuk membuat kata sandi sementara otomatis.' }) +
       '</div>' +
       '<div class="field">' +
       '<label class="label">Foto Profil (opsional)</label>' +
@@ -157,7 +157,9 @@ var PagesCoach = (function () {
       if (!data.no_hp) errors.no_hp = 'No. HP wajib diisi.';
       if (!athlete) {
         if (data.username && data.username.length < 4) errors.username = 'ID login minimal 4 karakter.';
-        if (!data.password || data.password.length < 6) errors.password = 'Kata sandi minimal 6 karakter.';
+        // Kata sandi opsional: bila kosong, dibuatkan kata sandi sementara
+        // otomatis yang wajib diganti saat login pertama.
+        if (data.password && data.password.length < 6) errors.password = 'Kata sandi minimal 6 karakter.';
       } else if (data.password && data.password.length < 6) {
         errors.password = 'Kata sandi minimal 6 karakter.';
       }
@@ -227,7 +229,15 @@ var PagesCoach = (function () {
           }
         }
         if (data.password) {
-          Auth.resetPassword(athlete.user_id, data.password);
+          // Kata sandi harus dibuat di Supabase Auth, bukan hanya hash lokal -
+          // kalau tidak, akun tetap tidak bisa dipakai login. Menunggu hasilnya
+          // supaya kegagalan terlihat dan tidak ada data setengah jadi.
+          return Auth.resetPassword(athlete.user_id, data.password).then(function () {
+            UI.closeModal('m-atlet');
+            UI.toast('Data atlet berhasil diperbarui.', 'success');
+          }).catch(function (err) {
+            Utils.toast('Data atlet tersimpan, tetapi kata sandi gagal diperbarui: ' + err.message, 'danger');
+          });
         }
         UI.closeModal('m-atlet');
         UI.toast('Data atlet berhasil diperbarui.', 'success');
@@ -236,15 +246,20 @@ var PagesCoach = (function () {
 
       var idAtlet = Store.nextAthleteId();
       var username = (data.username || idAtlet).toLowerCase();
+      // "Buat akun login": bila kata sandi dikosongkan, dibuatkan kata sandi
+      // sementara otomatis (ditampilkan satu kali, wajib diganti saat login
+      // pertama). Kata sandi tidak pernah disimpan polos.
+      var sandiDipakai = data.password || AkunAuth.sandiSementara();
+      var sementara = !data.password;
       return Auth.createUser({
         nama: data.nama,
         username: username,
-        password: data.password,
+        password: sandiDipakai,
         role: 'atlet',
         id_atlet: idAtlet,
         no_hp: data.no_hp,
         foto: photoData
-      }).then(function (newUser) {
+      }, { sandiSementara: sementara }).then(function (newUser) {
         var bmi = Utils.bmi(data.tinggi, data.berat);
         var created = Store.insert('athletes', {
           id_atlet: idAtlet,
@@ -273,8 +288,96 @@ var PagesCoach = (function () {
         Store.update('users', newUser.id, { athlete_id: created.id });
         UI.closeModal('m-atlet');
         UI.toast('Atlet ditambahkan dengan ID ' + created.id_atlet, 'success');
+        if (sementara) {
+          // Tampilkan kata sandi sementara SATU KALI untuk dibagikan.
+          tampilkanSementara([{
+            nama: data.nama,
+            username: username,
+            role: 'atlet',
+            sandi: sandiDipakai
+          }]);
+        }
       }).catch(function (err) {
         UI.toast(err.message, 'danger');
+      });
+    });
+  }
+
+  // Membuat akun login untuk atlet yang belum punya (mis. hasil impor Excel
+  // atau data lama). Menghasilkan record pengguna + akun Supabase Auth,
+  // dengan opsi kata sandi sementara otomatis (wajib diganti saat login
+  // pertama) yang ditampilkan SATU KALI.
+  function openBuatAkunAtlet(atlet, onDone) {
+    if (!atlet) return;
+    var host = document.getElementById('modal-host') || document.body;
+    host.innerHTML = UI.modalShell('m-buat-akun-atlet', 'Buat Akun Login Atlet',
+      UI.backButton({ closeModal: 'm-buat-akun-atlet' }) +
+      '<form id="form-buat-akun-atlet" novalidate>' +
+      '<div class="notice" style="text-align:left">' + UI.icon('info', 20) +
+      '<div>Membuat akun login untuk <b>' + Utils.esc(atlet.nama) + '</b> (ID ' + Utils.esc(atlet.id_atlet) + '). ' +
+      'Bila kata sandi dikosongkan, dibuatkan kata sandi sementara otomatis yang wajib diganti saat login pertama.</div></div>' +
+      '<div class="form-grid cols-2 mt-2">' +
+      UI.field({ name: 'username', label: 'ID Login', value: (atlet.id_atlet || '').toLowerCase(), help: 'Minimal 4 karakter. Boleh memakai ID atlet.' }) +
+      UI.field({ name: 'password', label: 'Kata Sandi (opsional)', type: 'password', help: 'Minimal 6 karakter. Kosongkan untuk kata sandi sementara otomatis.' }) +
+      '</div>' +
+      '<div id="buat-akun-galat" class="field-error"></div>' +
+      '</form>',
+      '<button type="button" class="btn btn-ghost" data-back-close="m-buat-akun-atlet">Batal</button>' +
+      '<button type="submit" class="btn" form="form-buat-akun-atlet">Buat Akun Login</button>');
+    UI.openModal('m-buat-akun-atlet');
+
+    var form = document.getElementById('form-buat-akun-atlet');
+    UI.bindSubmit(form, function () {
+      Utils.clearErrors(form);
+      var galat = form.querySelector('#buat-akun-galat');
+      if (galat) galat.textContent = '';
+      var d = Utils.formData(form);
+      d.username = String(d.username || '').trim();
+      var errors = {};
+      if (!d.username) errors.username = 'ID login wajib diisi.';
+      else if (d.username.length < 4) errors.username = 'ID login minimal 4 karakter.';
+      if (d.password && d.password.length < 6) errors.password = 'Kata sandi minimal 6 karakter.';
+      var bentrok = Store.findOne('users', function (u) {
+        return AkunAuth.normalisasiUsername(u.username) === AkunAuth.normalisasiUsername(d.username) ||
+          AkunAuth.emailDari(u.username) === AkunAuth.emailDari(d.username);
+      });
+      if (bentrok) errors.username = 'Nama pengguna sudah dipakai.';
+      if (Object.keys(errors).length) {
+        Utils.showErrors(form, errors);
+        return;
+      }
+      var sandiDipakai = d.password || AkunAuth.sandiSementara();
+      var sementara = !d.password;
+      return Auth.createUser({
+        nama: atlet.nama,
+        username: d.username,
+        password: sandiDipakai,
+        role: 'atlet',
+        id_atlet: atlet.id_atlet,
+        no_hp: atlet.no_hp || '',
+        foto: atlet.foto || ''
+      }, { sandiSementara: sementara }).then(function (newUser) {
+        Store.update('athletes', atlet.id, { user_id: newUser.id });
+        Store.update('users', newUser.id, {
+          athlete_id: atlet.id,
+          id_atlet: atlet.id_atlet,
+          tgl_lahir: atlet.tgl_lahir || '',
+          alamat: atlet.alamat || ''
+        });
+        UI.closeModal('m-buat-akun-atlet');
+        UI.toast('Akun login untuk ' + atlet.nama + ' berhasil dibuat.', 'success');
+        if (sementara) {
+          tampilkanSementara([{
+            nama: atlet.nama,
+            username: AkunAuth.normalisasiUsername(d.username),
+            role: 'atlet',
+            sandi: sandiDipakai
+          }]);
+        }
+        if (typeof onDone === 'function') onDone();
+      }).catch(function (err) {
+        if (galat) galat.textContent = (err && err.message) || 'Gagal membuat akun login.';
+        else UI.toast((err && err.message) || 'Gagal membuat akun login.', 'danger');
       });
     });
   }
@@ -906,6 +1009,8 @@ var PagesCoach = (function () {
             '<td class="align-center" data-label="Aksi"><div class="flex gap-1" style="justify-content:center">' +
             '<button type="button" class="btn btn-sm btn-ghost" data-detail-atlet="' + Utils.esc(a.id_atlet) + '">Detail</button>' +
             '<button type="button" class="btn btn-sm btn-secondary" data-edit-atlet="' + Utils.esc(a.id_atlet) + '">Edit</button>' +
+            (a.user_id ? '' :
+              '<button type="button" class="btn btn-sm btn-primary" data-buat-akun-atlet="' + Utils.esc(a.id_atlet) + '">Buat Akun Login</button>') +
             '<button type="button" class="btn btn-sm" data-bayar-atlet="' + Utils.esc(a.id_atlet) + '">Bayar</button>' +
             '<button type="button" class="btn btn-sm btn-danger" data-delete-atlet="' + Utils.esc(a.id_atlet) + '">Hapus</button>' +
             '</div></td></tr>';
@@ -1005,6 +1110,13 @@ var PagesCoach = (function () {
       var bayar = e.target.closest('[data-bayar-atlet]');
       if (bayar) {
         bukaPembayaran(bayar.getAttribute('data-bayar-atlet'));
+        return;
+      }
+      var buatAkunAtlet = e.target.closest('[data-buat-akun-atlet]');
+      if (buatAkunAtlet) {
+        openBuatAkunAtlet(UI.athleteById(buatAkunAtlet.getAttribute('data-buat-akun-atlet')), function () {
+          refresh();
+        });
         return;
       }
       var detail = e.target.closest('[data-detail-atlet]');
@@ -2539,11 +2651,151 @@ var PagesCoach = (function () {
     app.subscribe('athletes', refresh);
   }
 
+  // Status akun login (Supabase Auth) sebuah record pengguna:
+  //   siap      -> punya akun login, bisa dipakai masuk
+  //   menunggu  -> pendaftaran mandiri yang belum disetujui pengelola
+  //   belum     -> belum punya akun login (perlu "Buat atau Perbaiki")
+  //   nonaktif  -> akun diblokir login
+  function statusAkunLogin(u) {
+    if (!u) return { kunci: 'belum', label: 'Belum punya akun login', warna: 'warn' };
+    if (u.status === 'nonaktif' || u.status === 'berhenti') {
+      return { kunci: 'nonaktif', label: 'Nonaktif', warna: 'muted' };
+    }
+    if (u.akun_login === 'menunggu') {
+      return { kunci: 'menunggu', label: 'Menunggu persetujuan', warna: 'warn' };
+    }
+    if (u.userId || u.akun_login === 'aktif') {
+      return { kunci: 'siap', label: 'Siap login', warna: 'ok' };
+    }
+    return { kunci: 'belum', label: 'Belum punya akun login', warna: 'warn' };
+  }
+
+  // Membuat / memperbaiki akun login (Supabase Auth) untuk satu pengguna.
+  // Bila akun Auth-nya belum ada: dibuat dengan KATA SANDI SEMENTARA acak
+  // (wajib diganti saat login pertama) - dikembalikan lewat hasil.sandi
+  // untuk ditampilkan SATU KALI oleh pemanggil. Bila sudah ada: diaktifkan
+  // tanpa mengganti kata sandinya (hasil.sandi kosong).
+  // Kata sandi tidak pernah disimpan di server atau ditulis ke log.
+  function perbaikiAkunLogin(userId, opsi) {
+    opsi = opsi || {};
+    var u = Store.find('users', userId);
+    if (!u) return Promise.reject(new Error('Pengguna tidak ditemukan.'));
+    if (u.status === 'nonaktif' || u.status === 'berhenti') {
+      return Promise.reject(new Error('Akun ini dinonaktifkan. Aktifkan dulu sebelum membuat akun login.'));
+    }
+    if (!u.username) return Promise.reject(new Error('Nama pengguna belum diisi.'));
+    var sandi = opsi.passwordBaru || AkunAuth.sandiSementara();
+    var sementara = !opsi.passwordBaru;
+    return AkunAuth.aktifkan(AkunAuth.denganSementara({
+      username: u.username,
+      passwordBaru: sandi,
+      role: u.role,
+      nama: u.nama,
+      recordId: u.id,
+      idAtlet: u.id_atlet || '',
+      status: u.status || 'aktif'
+    }, sementara)).then(function (r) {
+      var salt = Auth.makeSalt();
+      return Auth.hashPassword(sandi, salt).then(function (hash) {
+        var patch = {
+          userId: r.userId,
+          akun_login: 'aktif',
+          sandi_belum_diatur: false
+        };
+        if (r.dibuat && sementara) {
+          // Akun BARU dengan kata sandi sementara - pemilik wajib mengganti
+          // saat login pertama.
+          patch.wajib_ganti_sandi = true;
+          patch.password_hash = hash;
+          patch.password_salt = salt;
+        } else {
+          patch.wajib_ganti_sandi = false;
+        }
+        Store.update('users', userId, patch);
+        // Samakan tabel profil untuk RLS.
+        AkunAuth.tautkanProfil({
+          id: u.id,
+          username: u.username,
+          nama: u.nama,
+          peran: u.role,
+          idAtlet: u.id_atlet || null,
+          status: u.status || 'aktif'
+        }, r.userId).catch(function () {});
+        return {
+          dibuat: !!r.dibuat,
+          sandi: (r.dibuat && sementara) ? sandi : '',
+          nama: u.nama,
+          username: u.username,
+          role: u.role
+        };
+      });
+    });
+  }
+
+  // Menampilkan daftar kata sandi sementara SATU KALI di layar (tidak
+  // disimpan di server) dengan tombol salin dan unduh CSV.
+  function tampilkanSementara(daftar) {
+    var isi = daftar.map(function (d) {
+      return '<tr><td>' + Utils.esc(d.nama) + '</td><td>' + Utils.esc(d.username) + '</td><td>' +
+        Utils.esc(CONFIG.ROLE_LABEL[d.role] || d.role) + '</td><td><code>' + Utils.esc(d.sandi) + '</code></td></tr>';
+    }).join('');
+    var teks = 'Nama\tNama Pengguna\tPeran\tKata Sandi Sementara\n' + daftar.map(function (d) {
+      return [d.nama, d.username, CONFIG.ROLE_LABEL[d.role] || d.role, d.sandi].join('\t');
+    }).join('\n');
+    var csv = 'Nama,Nama Pengguna,Peran,Kata Sandi Sementara\n' + daftar.map(function (d) {
+      return [d.nama, d.username, CONFIG.ROLE_LABEL[d.role] || d.role, d.sandi].map(function (v) {
+        return '"' + String(v).replace(/"/g, '""') + '"';
+      }).join(',');
+    }).join('\n');
+    var host = document.getElementById('modal-host');
+    if (!host) return;
+    host.innerHTML = UI.modalShell('m-sandi-sementara', 'Kata Sandi Sementara',
+      '<div class="notice" style="text-align:left">' + UI.icon('info', 20) +
+      '<div>Tampilkan dan bagikan kata sandi berikut kepada pemilik akun <b>SATU KALI INI SAJA</b> - ' +
+      'tidak disimpan di server dan tidak dapat dilihat lagi. Setiap pemilik <b>wajib mengganti kata sandinya ' +
+      'saat login pertama</b>.</div></div>' +
+      '<div class="table-wrap mt-2"><table class="table"><thead><tr>' +
+      '<th>Nama</th><th>Nama Pengguna</th><th>Peran</th><th>Kata Sandi Sementara</th>' +
+      '</tr></thead><tbody>' + isi + '</tbody></table></div>' +
+      '<div class="flex gap-1 mt-2" style="flex-wrap:wrap">' +
+      '<button type="button" class="btn btn-secondary" id="sandi-salin">Salin Daftar</button>' +
+      '<button type="button" class="btn btn-secondary" id="sandi-csv">Unduh CSV</button>' +
+      '<button type="button" class="btn" data-modal-close="m-sandi-sementara">Tutup</button>' +
+      '</div>');
+    UI.openModal('m-sandi-sementara');
+    var salin = host.querySelector('#sandi-salin');
+    if (salin) salin.addEventListener('click', function () {
+      function selesai() { UI.toast('Daftar disalin ke papan klip.', 'success'); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(teks).then(selesai, function () { UI.toast('Gagal menyalin.', 'danger'); });
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = teks;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); selesai(); } catch (e) { UI.toast('Gagal menyalin.', 'danger'); }
+        document.body.removeChild(ta);
+      }
+    });
+    var unduh = host.querySelector('#sandi-csv');
+    if (unduh) unduh.addEventListener('click', function () {
+      var blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'kata-sandi-sementara-' + new Date().toISOString().slice(0, 10) + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+    });
+  }
+
   function pengguna(root, user, app) {
     root.innerHTML =
       '<div class="page">' +
       UI.pageHeader('Pengguna', 'Kelola akun atlet dan asisten pelatih.',
-        '<button type="button" class="btn" data-add-user>' + UI.icon('plus', 20) + ' Tambah Pengguna</button>') +
+        '<button type="button" class="btn" data-add-user>' + UI.icon('plus', 20) + ' Tambah Pengguna</button>' +
+        '<button type="button" class="btn btn-secondary" data-perbaiki-semua>' + UI.icon('key', 20) + ' Perbaiki semua akun yang belum siap</button>') +
       '<div class="card">' +
       '<div class="filter-bar">' +
       '<input class="input" id="pu-cari" placeholder="Cari nama atau username...">' +
@@ -2573,19 +2825,24 @@ var PagesCoach = (function () {
       }
 
       list.innerHTML = '<div class="table-wrap"><table class="table"><thead><tr>' +
-        '<th>Pengguna</th><th>Username</th><th>Peran</th><th>ID Atlet</th><th>Status</th><th class="align-center">Aksi</th>' +
+        '<th>Pengguna</th><th>Username</th><th>Peran</th><th>ID Atlet</th><th>Status</th><th>Status Akun Login</th><th class="align-center">Aksi</th>' +
         '</tr></thead><tbody>' +
         rows.map(function (u) {
+          var st = statusAkunLogin(u);
           return '<tr>' +
             '<td><div class="flex items-center gap-1">' + UI.avatar(u, 36) + '<b>' + Utils.esc(u.nama) + '</b></div></td>' +
             '<td>' + Utils.esc(u.username) + '</td>' +
             '<td>' + UI.badge(CONFIG.ROLE_LABEL[u.role] || u.role, u.role === 'pelatih_kepala' ? 'primary' : u.role === 'asisten' ? 'info' : 'muted') + '</td>' +
             '<td>' + Utils.esc(u.id_atlet || '-') + '</td>' +
             '<td>' + UI.statusBadge(u.status) + '</td>' +
+            '<td>' + UI.badge(st.label, st.warna) + '</td>' +
             '<td class="align-center"><div class="flex gap-1" style="justify-content:center">' +
             (u.id_atlet ? '<button type="button" class="btn btn-sm btn-ghost" data-detail-user="' + Utils.esc(u.id_atlet) + '">Dokumen</button>' : '') +
             (u.role === 'asisten' ? '<button type="button" class="btn btn-sm btn-ghost" data-detail-asisten="' + Utils.esc(u.id) + '">Detail</button>' : '') +
             '<button type="button" class="btn btn-sm btn-secondary" data-edit-user="' + Utils.esc(u.id) + '">Edit</button>' +
+            (st.kunci === 'siap'
+              ? ''
+              : '<button type="button" class="btn btn-sm btn-primary" data-buat-akun="' + Utils.esc(u.id) + '">Buat / Perbaiki Akun</button>') +
             '<button type="button" class="btn btn-sm btn-ghost" data-reset-user="' + Utils.esc(u.id) + '">Reset Sandi</button>' +
             '<button type="button" class="btn btn-sm ' + (u.status === 'nonaktif' ? 'btn-secondary' : 'btn-danger') + '" data-toggle-user="' + Utils.esc(u.id) + '">' +
             (u.status === 'nonaktif' ? 'Aktifkan' : 'Nonaktifkan') + '</button>' +
@@ -2605,6 +2862,63 @@ var PagesCoach = (function () {
     page.addEventListener('click', function (e) {
       if (e.target.closest('[data-add-user]')) {
         openUserForm(null);
+        return;
+      }
+      if (e.target.closest('[data-perbaiki-semua]')) {
+        var target = Store.all('users').filter(function (u) {
+          var st = statusAkunLogin(u);
+          return (st.kunci === 'belum') && u.username && u.id !== user.id;
+        });
+        if (!target.length) {
+          UI.toast('Semua akun sudah siap login.', 'info');
+          return;
+        }
+        UI.confirmDialog('Buat / perbaiki akun login untuk ' + target.length +
+          ' pengguna yang belum siap? Kata sandi sementara akan ditampilkan setelah selesai.', 'Perbaiki Akun').then(function (ok) {
+          if (!ok) return;
+          var btnAll = page.querySelector('[data-perbaiki-semua]');
+          if (btnAll) { btnAll.disabled = true; btnAll.textContent = 'Memproses...'; }
+          var hasil = [];
+          var janji = Promise.resolve();
+          target.forEach(function (u) {
+            janji = janji.then(function () {
+              return perbaikiAkunLogin(u.id).then(function (r) {
+                if (r && r.dibuat && r.sandi) hasil.push(r);
+              }, function (err) {
+                console.warn('Gagal memperbaiki akun', u.username, '-', err && err.message);
+              });
+            });
+          });
+          janji.then(function () {
+            if (btnAll) { btnAll.disabled = false; btnAll.innerHTML = UI.icon('key', 20) + ' Perbaiki semua akun yang belum siap'; }
+            refresh();
+            if (hasil.length) {
+              tampilkanSementara(hasil);
+            } else {
+              UI.toast('Tidak ada akun baru yang dibuat (semuanya sudah punya akun login).', 'success');
+            }
+          });
+        });
+        return;
+      }
+      var buatAkun = e.target.closest('[data-buat-akun]');
+      if (buatAkun) {
+        var uBuat = Store.find('users', buatAkun.getAttribute('data-buat-akun'));
+        if (!uBuat) return;
+        UI.confirmDialog('Buat / perbaiki akun login untuk ' + uBuat.nama +
+          '? Bila akunnya belum ada, kata sandi sementara dibuat otomatis.', 'Buat Akun Login').then(function (ok) {
+          if (!ok) return;
+          perbaikiAkunLogin(uBuat.id).then(function (r) {
+            refresh();
+            if (r.dibuat && r.sandi) {
+              tampilkanSementara([r]);
+            } else {
+              UI.toast('Akun login ' + uBuat.nama + ' sudah aktif (kata sandi tidak diubah).', 'success');
+            }
+          }).catch(function (err) {
+            UI.toast((err && err.message) || 'Gagal membuat akun login.', 'danger');
+          });
+        });
         return;
       }
       var detail = e.target.closest('[data-detail-user]');
@@ -2796,8 +3110,10 @@ var PagesCoach = (function () {
         var errors = {};
         if (!d.nama) errors.nama = 'Nama wajib diisi.';
         if (!d.username) errors.username = 'Username wajib diisi.';
+        if (!d.role) errors.role = 'Peran wajib dipilih.';
         if (d.role === 'asisten' && !d.alamat) errors.alamat = 'Alamat wajib diisi.';
         if (!isEdit && (!d.password || d.password.length < 6)) errors.password = 'Kata sandi minimal 6 karakter.';
+        if (isEdit && d.password && d.password.length < 6) errors.password = 'Kata sandi minimal 6 karakter.';
         if (Object.keys(errors).length) {
           Utils.showErrors(userForm, errors);
           Utils.toast('Periksa kembali isian yang ditandai.', 'danger');
@@ -2823,8 +3139,19 @@ var PagesCoach = (function () {
 
         function terapkan() {
           if (isEdit) {
+            // Kecocokan & penyimpanan nama pengguna selalu memakai bentuk
+            // bersih (AkunAuth.normalisasiUsername) supaya tidak ada dua akun
+            // yang menunjuk ke email login yang sama.
+            var kunciBaru = AkunAuth.normalisasiUsername(d.username);
+            if (!kunciBaru) {
+              Utils.showErrors(userForm, { username: 'Username wajib diisi.' });
+              return;
+            }
             var dup = Store.findOne('users', function (x) {
-              return x.username === d.username.toLowerCase() && x.id !== u.id;
+              return x.id !== u.id && (
+                AkunAuth.normalisasiUsername(x.username) === kunciBaru ||
+                AkunAuth.emailDari(x.username) === AkunAuth.emailDari(kunciBaru)
+              );
             });
             if (dup) {
               Utils.showErrors(userForm, { username: 'Username sudah dipakai.' });
@@ -2832,7 +3159,7 @@ var PagesCoach = (function () {
             }
             var patch = {
               nama: d.nama,
-              username: d.username.toLowerCase(),
+              username: kunciBaru,
               role: d.role,
               no_hp: d.no_hp
             };
@@ -2851,6 +3178,20 @@ var PagesCoach = (function () {
               }
             }
             Store.update('users', u.id, patch);
+            // Samakan isi tabel profil (dipakai RLS peran_saya()). Best effort:
+            // bila penautan gagal, data lokal tetap tersimpan dan bisa dicoba
+            // lagi lewat "Reset Kata Sandi".
+            var sesudah = Store.find('users', u.id) || {};
+            if (sesudah.userId) {
+              AkunAuth.tautkanProfil({
+                id: u.id,
+                username: kunciBaru,
+                nama: d.nama,
+                peran: d.role,
+                idAtlet: sesudah.id_atlet || null,
+                status: sesudah.status || 'aktif'
+              }, sesudah.userId).catch(function () {});
+            }
             UI.closeModal('m-user');
             Utils.toast('Data pengguna berhasil diperbarui.', 'success');
             refresh();
@@ -2881,6 +3222,9 @@ var PagesCoach = (function () {
             Utils.toast('Pengguna berhasil ditambahkan.', 'success');
             refresh();
           }).catch(function (err) {
+            // Kegagalan membuat akun login menggagalkan SELURUH proses - tidak
+            // ada catatan pengguna yang tertinggal setengah jadi.
+            Utils.toast(err.message, 'danger');
             Utils.showErrors(userForm, { username: err.message });
           });
         }
@@ -2920,7 +3264,10 @@ var PagesCoach = (function () {
         }
         return Auth.resetPassword(u.id, d.password).then(function () {
           UI.closeModal('m-reset');
-          Utils.toast('Kata sandi berhasil direset.', 'success');
+          Utils.toast('Kata sandi berhasil direset dan akun login diperbarui.', 'success');
+          refresh();
+        }).catch(function (err) {
+          Utils.toast(err.message, 'danger');
         });
       });
     }

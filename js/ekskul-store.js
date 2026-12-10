@@ -478,8 +478,11 @@ var EkskulStore = (function () {
 var EkskulAuth = (function () {
   var KEY = EkskulConfig.SESSION_KEY;
 
+  // Bentuk bersih nama pengguna: trim + huruf kecil + tanpa spasi.
+  // HARUS sama dengan AkunAuth.normalisasiUsername (js/akun-auth.js) supaya
+  // pencocokan login dan pemetaan email internal tidak pernah berbeda.
   function normalizeUsername(value) {
-    return String(value || '').trim().toLowerCase();
+    return String(value || '').trim().toLowerCase().replace(/\s+/g, '');
   }
 
   function saveSession(session) {
@@ -556,6 +559,104 @@ var EkskulAuth = (function () {
     });
   }
 
+  // Pemetaan koleksi lokal -> (koleksi di tabel dokumen, peran akun).
+  var PETA_AKUN = {
+    schools: { koleksi: 'eks_sekolah', role: 'sekolah' },
+    teachers: { koleksi: 'eks_guru', role: 'guru' },
+    coaches: { koleksi: 'eks_pelatih', role: 'pelatih' },
+    students: { koleksi: 'eks_siswa', role: 'siswa' }
+  };
+
+  // Membuat ATAU memperbarui akun login (Supabase Auth) sekaligus menautkan
+  // pemiliknya lewat data.userId - syarat RLS eks_peran_saya() mengenali peran
+  // pengguna. Tanpa tautan ini login terlihat berhasil tetapi semua data
+  // kosong karena dianggap 'anon'.
+  //
+  // Kata sandi ditulis ke Supabase Auth (yang benar-benar dipakai login) DAN
+  // ke hash lokal, supaya keduanya tidak pernah tidak sinkron. Idempoten:
+  // bisa dipakai untuk "Buat Akun" maupun "Reset Kata Sandi".
+  // `patch` (opsional) berisi perubahan data lain (nama pengguna, status, dst.)
+  // yang digabungkan ke penulisan lokal yang sama sehingga atomik.
+  // `opsi.sandiSementara` = true menandai akun "wajib ganti kata sandi saat
+  // login pertama" (dipakai kata sandi sementara hasil backfill).
+  function terapkanSandi(collection, id, passwordBaru, patch, opsi) {
+    opsi = opsi || {};
+    var peta = PETA_AKUN[collection];
+    if (!peta) return Promise.reject(new Error('Jenis akun tidak dikenal.'));
+    var item = EkskulStore.find(collection, id);
+    if (!item) return Promise.reject(new Error('Data pengguna tidak ditemukan.'));
+    if (!item.username) return Promise.reject(new Error('Nama pengguna belum diisi.'));
+    if (String(passwordBaru || '').length < 6) {
+      return Promise.reject(new Error('Kata sandi minimal 6 karakter.'));
+    }
+    var salt = EkskulHash.makeSalt();
+    return EkskulHash.hash(passwordBaru, salt).then(function (hash) {
+      return AkunAuth.siapkanAkun({
+        username: item.username,
+        passwordBaru: passwordBaru,
+        passwordSementara: !!opsi.sandiSementara,
+        role: peta.role,
+        nama: (patch && patch.nama) || item.nama || '',
+        sekolahId: (patch && patch.sekolah_id) || item.sekolah_id || '',
+        idSiswa: item.id_siswa || '',
+        koleksi: peta.koleksi,
+        record: EkskulStore.find(collection, id),
+        simpanLokal: function (userId) {
+          var isi = {
+            password_hash: hash,
+            password_salt: salt,
+            userId: userId,
+            akun_login: 'aktif',
+            wajib_ganti_sandi: !!opsi.sandiSementara
+          };
+          Object.keys(patch || {}).forEach(function (k) { isi[k] = patch[k]; });
+          return Promise.resolve(EkskulStore.update(collection, id, isi));
+        }
+      }).then(function () {
+        return true;
+      });
+    });
+  }
+
+  // "Buat atau Perbaiki Akun Login" / persetujuan pendaftaran: membuat akun
+  // bila belum ada (kata sandi `passwordBaru`, boleh sementara) atau
+  // mengaktifkan akun yang sudah ada TANPA mengganti kata sandinya.
+  // Mengembalikan { dibuat } - `dibuat: false` berarti tidak ada kata sandi
+  // baru yang perlu dibagikan.
+  function aktifkanAkun(collection, id, passwordBaru, patch, opsi) {
+    opsi = opsi || {};
+    var peta = PETA_AKUN[collection];
+    if (!peta) return Promise.reject(new Error('Jenis akun tidak dikenal.'));
+    var item = EkskulStore.find(collection, id);
+    if (!item) return Promise.reject(new Error('Data pengguna tidak ditemukan.'));
+    if (!item.username) return Promise.reject(new Error('Nama pengguna belum diisi.'));
+    if (typeof AkunAuth === 'undefined' || !AkunAuth || !AkunAuth.aktifkan) {
+      return Promise.reject(new Error('Modul akun login belum termuat. Muat ulang halaman.'));
+    }
+    return AkunAuth.aktifkan(AkunAuth.denganSementara({
+      username: item.username,
+      passwordBaru: passwordBaru || '',
+      role: peta.role,
+      nama: item.nama || '',
+      sekolahId: item.sekolah_id || '',
+      idSiswa: item.id_siswa || '',
+      recordId: String(item.id),
+      koleksi: peta.koleksi,
+      status: item.status || 'aktif'
+    }, !!opsi.sandiSementara)).then(function (r) {
+      var isi = {
+        userId: r.userId,
+        akun_login: 'aktif',
+        // Penanda "wajib ganti kata sandi" hanya untuk akun BARU yang
+        // memakai kata sandi sementara - akun yang sudah ada tidak disentuh.
+        wajib_ganti_sandi: r.dibuat ? !!opsi.sandiSementara : false
+      };
+      Object.keys(patch || {}).forEach(function (k) { isi[k] = patch[k]; });
+      EkskulStore.update(collection, id, isi);
+      return { dibuat: !!r.dibuat };
+    });
+  }
+
   // Pemilik akun (siswa/pelatih) mengganti kata sandinya sendiri. Menulis
   // langsung ke penyimpanan (bukan lewat EkskulStore.update yang membatasi
   // role), namun hanya untuk record milik sesi yang sedang aktif.
@@ -585,13 +686,68 @@ var EkskulAuth = (function () {
       return Promise.reject(new Error('Akun tidak ditemukan atau belum memiliki kata sandi.'));
     }
     return verifyHash(passwordLama, me.password_salt, me.password_hash).then(function (ok) {
+      if (ok) return true;
+      // Pada akun lama hasil migrasi, hash lokal bisa tidak sinkron dengan
+      // Supabase Auth. Yang dipakai saat login adalah Supabase Auth, jadi
+      // kata sandi lama juga diperiksa ke sana.
+      return AkunAuth.cocokSandi(me.username, passwordLama);
+    }).then(function (ok) {
       if (!ok) throw new Error('Kata sandi lama salah.');
+      var salt = EkskulHash.makeSalt();
+      return EkskulHash.hash(passwordBaru, salt).then(function (hash) {
+        // Ganti di Supabase Auth (yang benar-benar dipakai login) lebih dulu.
+        // Bila gagal, hash lokal tidak diubah sehingga tidak pernah tidak
+        // sinkron dengan akun login.
+        var janji = (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && SupabaseAuth.gantiSandi)
+          ? SupabaseAuth.gantiSandi(passwordBaru)
+          : Promise.resolve(true);
+        return janji.then(function () {
+          me.password_hash = hash;
+          me.password_salt = salt;
+          me.wajib_ganti_sandi = false;
+          me.diperbarui_pada = new Date().toISOString();
+          localStorage.setItem(key, JSON.stringify(items));
+          return true;
+        });
+      });
+    });
+  }
+
+  // Alur "wajib ganti kata sandi saat login pertama": pengguna membuat kata
+  // sandi baru (minimal 6 karakter) SEBELUM masuk dashboard. Memakai jalur
+  // mandiri SupabaseAuth.gantiSandi - cukup sesi pemiliknya sendiri.
+  function aturSandiPertama(username, passwordBaru) {
+    if (String(passwordBaru || '').length < 6) {
+      return Promise.reject(new Error('Kata sandi minimal 6 karakter.'));
+    }
+    var me = cariRekamLokal(username);
+    if (!me) return Promise.reject(new Error('Data pengguna tidak ditemukan.'));
+    var janji = (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && SupabaseAuth.gantiSandi)
+      ? SupabaseAuth.gantiSandi(passwordBaru).catch(function (e) {
+          if (me.userId) throw e;
+          return true;
+        })
+      : Promise.resolve(true);
+    return janji.then(function () {
       var salt = EkskulHash.makeSalt();
       return EkskulHash.hash(passwordBaru, salt).then(function (hash) {
         me.password_hash = hash;
         me.password_salt = salt;
+        me.wajib_ganti_sandi = false;
+        me.akun_login = 'aktif';
         me.diperbarui_pada = new Date().toISOString();
-        localStorage.setItem(key, JSON.stringify(items));
+        // Tulis langsung ke koleksi yang benar (bypass hak tulis peran).
+        ['schools', 'teachers', 'coaches', 'students'].forEach(function (kol) {
+          var items = EkskulStore.all(kol);
+          var idx = -1;
+          for (var i = 0; i < items.length; i++) {
+            if (items[i] && items[i].id === me.id) { idx = i; break; }
+          }
+          if (idx >= 0) {
+            items[idx] = me;
+            localStorage.setItem('ekskul_' + kol, JSON.stringify(items));
+          }
+        });
         return true;
       });
     });
@@ -599,7 +755,7 @@ var EkskulAuth = (function () {
 
   // Verifikasi terhadap akun superadmin PB Trisula yang SUDAH ADA.
   // Tidak membuat kredensial baru dan tidak pernah menampilkan kata sandi.
-  function cekSuperadminPbts(username, password) {
+  function cekSuperadminPbts(username, password, tanpaVerifikasiSandi) {
     if (typeof Store === 'undefined' || typeof Auth === 'undefined') {
       return Promise.resolve(null);
     }
@@ -610,7 +766,10 @@ var EkskulAuth = (function () {
         return normalizeUsername(u.username) === normalizeUsername(username) && u.role === 'pelatih_kepala';
       });
       if (!user || user.status === 'nonaktif') return null;
-      return verifyHash(password, user.password_salt, user.password_hash).then(function (ok) {
+      var janjiCek = tanpaVerifikasiSandi
+        ? Promise.resolve(true)
+        : verifyHash(password, user.password_salt, user.password_hash);
+      return janjiCek.then(function (ok) {
         if (!ok) return null;
         return {
           role: 'superadmin',
@@ -676,6 +835,40 @@ var EkskulAuth = (function () {
     return null;
   }
 
+  // Nama pengguna final untuk percobaan login. Siswa boleh memakai ID
+  // (EKS-001) - ID diterjemahkan lebih dulu lewat jalur server (RPC
+  // email_untuk_pengguna / aksi resolve-login), tanpa membuka tabel ke anon.
+  function siapkanIdentitas(uname, dipaksa) {
+    var bentukId = /^eks-?\d+$/i.test(uname) || /^trs-?\d+$/i.test(uname);
+    if (!bentukId && !dipaksa) return Promise.resolve(uname);
+    if (typeof AkunAuth === 'undefined' || !AkunAuth || !AkunAuth.resolveLogin) {
+      return Promise.resolve(uname);
+    }
+    return AkunAuth.resolveLogin(uname).then(function (hasil) {
+      return hasil || uname;
+    }, function () {
+      return uname;
+    });
+  }
+
+  // Status akun dari record lokal / metadata - pesan Bahasa Indonesia yang
+  // dibedakan (Langkah 4). Melempar Error bila akun tidak boleh masuk.
+  function cekStatusRekam(rekam, meta) {
+    meta = meta || {};
+    if (meta.akun_login === 'menunggu') {
+      throw new Error('Akun menunggu persetujuan. Silakan tunggu pengelola menyetujui.');
+    }
+    if (rekam) {
+      if (rekam.status === 'menunggu') {
+        throw new Error('Akun menunggu persetujuan. Silakan tunggu pengelola menyetujui.');
+      }
+      if (rekam.status === 'nonaktif' || rekam.status === 'ditolak' || rekam.status === 'berhenti') {
+        throw new Error('Akun dinonaktifkan, hubungi pengelola.');
+      }
+    }
+    return true;
+  }
+
   function login(username, password) {
     var uname = normalizeUsername(username);
     if (!uname || !password) {
@@ -689,56 +882,123 @@ var EkskulAuth = (function () {
         if (typeof SupabaseAuth === 'undefined' || !SupabaseAuth || !SupabaseAuth.login) {
           throw new Error('Modul autentikasi tidak tersedia. Muat ulang halaman.');
         }
-        return SupabaseAuth.login(uname, password).catch(function (e) {
-          // Terjemahkan pesan galat Supabase Auth ke Bahasa Indonesia.
-          //
-          // PENTING: Supabase sengaja menyamakan pesan untuk "tidak
-          // terdaftar" dan "sandi salah". Kita HARUS ikut menyamakannya,
-          // supaya tidak membocorkan apakah sebuah nama pengguna terdaftar.
-          var pesan = String((e && e.message) || '');
-          if (/network|fetch failed|failed to fetch/i.test(pesan)) {
-            throw new Error('Tidak dapat terhubung ke server. Periksa koneksi internet Anda, lalu coba lagi.');
-          }
-          var rekam = cariRekamLokal(uname);
-          if (rekam && rekam.status === 'menunggu') {
-            throw new Error('Akun Anda menunggu persetujuan. Silakan tunggu pengelola menyetujui.');
-          }
-          if (rekam && (rekam.status === 'nonaktif' || rekam.status === 'ditolak')) {
-            throw new Error('Akun Anda dinonaktifkan. Hubungi pengelola sekolah atau pelatih.');
-          }
-          // Pesan umum untuk seluruh kegagalan kredensial - tidak
-          // membedakan "tidak terdaftar" vs "sandi salah" vs "akun login
-          // belum dibuat". Keterangan tambahan tetap diberikan tanpa
-          // membuka status pendaftaran.
-          throw new Error('Nama pengguna atau kata sandi salah. Bila Anda yakin sudah benar, ' +
-            'hubungi pengelola sekolah atau pelatih untuk memastikan akun login Anda sudah aktif.');
-        }).then(function () {
-          return loginLama(uname, password).catch(function (err) {
-            // Belum ada record ekskul lokal. Bentuk sesi dari tabel profil.
-            return SupabaseAuth.profilSaya().then(function (p) {
-              var peran = (p && p.peran) ? p.peran : '';
-              if (peran === 'superadmin' || peran === 'pelatih_kepala') {
-                return saveSession({
-                  role: 'superadmin',
-                  userId: (p && p.id) || uname,
-                  nama: (p && p.nama) || uname,
-                  username: uname,
-                  sekolah_id: null,
-                  sekolah_nama: ''
-                });
-              }
-              throw err;
-            });
-          });
+        return siapkanIdentitas(uname).then(function (kunci) {
+          return cobaSupabase(kunci, uname, password);
         });
       });
     });
   }
 
-  function loginLama(username, password) {
+  function cobaSupabase(kunci, uname, password) {
+    return SupabaseAuth.login(kunci, password).catch(function (e) {
+      // Percobaan ulang hanya untuk masukan yang menyerupai ID (EKS-.../TRS...)
+      // - bukan untuk setiap salah kata sandi.
+      if (kunci !== uname || !/^(trs|eks)/i.test(uname)) return Promise.reject(e);
+      return siapkanIdentitas(uname, true).then(function (kunci2) {
+        if (!kunci2 || kunci2 === kunci) return Promise.reject(e);
+        return SupabaseAuth.login(kunci2, password).then(function (h) {
+          return { hasil: h, kunci: kunci2 };
+        });
+      });
+    }).then(function (x) {
+      // Bentuk seragam dari kedua jalur di atas.
+      if (x && x.hasil) return x;
+      return { hasil: x, kunci: kunci };
+    }).then(function (x) {
+      var hasil = x.hasil;
+      var kunciAkun = x.kunci;
+      var meta = (hasil && hasil.meta) || {};
+      // Penanda "menunggu" di metadata akun hanya berlaku bila catatan lokal
+      // tidak menyatakan lain (mis. sudah disetujui pengelola).
+      if (meta.akun_login === 'menunggu' && !cariRekamLokal(kunciAkun)) {
+        throw new Error('Akun menunggu persetujuan. Silakan tunggu pengelola menyetujui.');
+      }
+      // Kata sandi sudah terbukti benar di Supabase Auth - jangan
+      // verifikasi ulang hash lokal (bisa berbeda setelah kata sandi
+      // diganti lewat menu Pengguna). Sesi dibangun dari catatan lokal
+      // apa adanya.
+      return loginLama(kunciAkun, password, true).catch(function (err) {
+        // Belum ada record ekskul lokal (perangkat baru). Ambil peran &
+        // status dari record milik sendiri lewat RPC profil_saya_eks().
+        return muatProfilEks().then(function (p) {
+          if (!p) throw new Error('Akun belum siap, hubungi pengelola.');
+          cekStatusRekam({ status: p.status }, meta);
+          if (meta.wajib_ganti_sandi) {
+            return {
+              perluGantiSandi: true,
+              role: p.peran || 'siswa',
+              userId: (hasil && hasil.userId) || '',
+              nama: p.username || kunciAkun,
+              username: p.username || kunciAkun,
+              sekolah_id: p.sekolahId || null
+            };
+          }
+          return saveSession({
+            role: p.peran || 'siswa',
+            userId: (hasil && hasil.userId) || '',
+            nama: p.username || kunciAkun,
+            username: p.username || kunciAkun,
+            sekolah_id: p.sekolahId || null,
+            sekolah_nama: ''
+          });
+        });
+      }).then(function (session) {
+        if (session && meta.wajib_ganti_sandi) session.perluGantiSandi = true;
+        if (session && session.perluGantiSandi) {
+          // Jangan biarkan sesi aplikasi - pengguna WAJIB membuat kata sandi
+          // baru (minimal 6 karakter) sebelum masuk dashboard.
+          try { localStorage.removeItem(EkskulConfig.SESSION_KEY); } catch (e2) {}
+        }
+        return session;
+      });
+    }).catch(function (e) {
+      // Bila login sukses di Supabase Auth tetapi ditolak karena status
+      // akun, sesi Supabase jangan ditinggalkan terbuka.
+      try { if (typeof SupabaseAuth !== 'undefined' && SupabaseAuth && SupabaseAuth.logout) SupabaseAuth.logout(); } catch (e2) {}
+      throw e;
+    });
+  }
+
+  // Peran/status pengguna yang sedang login dari tabel ekskul miliknya
+  // sendiri (aman untuk perangkat baru - RLS mengizinkan diri sendiri).
+  function muatProfilEks() {
+    if (typeof SupabaseAuth === 'undefined' || !SupabaseAuth || !SupabaseAuth.segarkan) {
+      return Promise.resolve(null);
+    }
+    var k = (typeof AkunAuth !== 'undefined' && AkunAuth && AkunAuth.konfig) ? AkunAuth.konfig() : null;
+    if (!k) return Promise.resolve(null);
+    return SupabaseAuth.segarkan().then(function (t) {
+      if (!t) return null;
+      return fetch(k.url + '/rest/v1/rpc/profil_saya_eks', {
+        method: 'POST',
+        headers: {
+          'apikey': k.anonKey || '',
+          'Authorization': 'Bearer ' + t,
+          'Content-Type': 'application/json'
+        },
+        body: '{}'
+      }).then(function (res) {
+        return res.json().then(function (j) {
+          var p = Array.isArray(j) ? j[0] : j;
+          return p && p.peran ? p : null;
+        }, function () { return null; });
+      }, function () { return null; });
+    }, function () { return null; });
+  }
+
+  // tanpaVerifikasiSandi = true dipakai SETELAH Supabase Auth berhasil:
+  // kata sandi sudah terbukti benar di server, jadi hash lokal tidak perlu
+  // diperiksa ulang. Tanpa ini, login tetap gagal padahal kredensial benar -
+  // misalnya setelah kata sandi diganti lewat menu Pengguna (yang menulis ke
+  // Supabase Auth, bukan hanya hash lokal).
+  function loginLama(username, password, tanpaVerifikasiSandi) {
     var uname = normalizeUsername(username);
     if (!uname || !password) {
       return Promise.reject(new Error('Nama pengguna dan kata sandi wajib diisi.'));
+    }
+    function verifikasi(pw, rec) {
+      if (tanpaVerifikasiSandi) return Promise.resolve(true);
+      return verifyHash(pw, rec.password_salt, rec.password_hash);
     }
     return EkskulStore.init().then(function () {
       var sekolah = EkskulStore.findOne('schools', function (s) {
@@ -754,7 +1014,7 @@ var EkskulAuth = (function () {
         if (sekolah.status === 'nonaktif') {
           throw new Error('Akun Anda dinonaktifkan. Hubungi Superadmin.');
         }
-        return verifyHash(password, sekolah.password_salt, sekolah.password_hash).then(function (ok) {
+        return verifikasi(password, sekolah).then(function (ok) {
           if (!ok) throw new Error('Nama pengguna atau kata sandi salah.');
           return saveSession({
             role: 'sekolah',
@@ -780,7 +1040,7 @@ var EkskulAuth = (function () {
         if (guru.status === 'nonaktif') {
           throw new Error('Akun Anda dinonaktifkan. Hubungi Superadmin.');
         }
-        return verifyHash(password, guru.password_salt, guru.password_hash).then(function (ok) {
+        return verifikasi(password, guru).then(function (ok) {
           if (!ok) throw new Error('Nama pengguna atau kata sandi salah.');
           var sekolahGuru = EkskulStore.find('schools', guru.sekolah_id);
           return saveSession({
@@ -799,13 +1059,13 @@ var EkskulAuth = (function () {
         return c.username && normalizeUsername(c.username) === uname;
       });
       if (pelatih) {
-        if (!pelatih.password_hash) {
+        if (!tanpaVerifikasiSandi && !pelatih.password_hash) {
           throw new Error('Akun pelatih ini belum memiliki kata sandi. Hubungi Superadmin.');
         }
         if (pelatih.status === 'nonaktif') {
           throw new Error('Akun Anda dinonaktifkan. Hubungi Superadmin.');
         }
-        return verifyHash(password, pelatih.password_salt, pelatih.password_hash).then(function (ok) {
+        return verifikasi(password, pelatih).then(function (ok) {
           if (!ok) throw new Error('Nama pengguna atau kata sandi salah.');
           var ids = Array.isArray(pelatih.sekolah_ids) ? pelatih.sekolah_ids : [];
           var namaSekolah = ids.map(function (id) {
@@ -831,7 +1091,7 @@ var EkskulAuth = (function () {
         return normalizeUsername(st.id_siswa) === uname;
       });
       if (siswa) {
-        if (!siswa.password_hash) {
+        if (!tanpaVerifikasiSandi && !siswa.password_hash) {
           throw new Error('Akun siswa ini belum memiliki kata sandi. Hubungi Superadmin untuk membuat akun.');
         }
         if (siswa.status === 'menunggu') {
@@ -840,7 +1100,7 @@ var EkskulAuth = (function () {
         if (siswa.status === 'nonaktif') {
           throw new Error('Akun Anda dinonaktifkan. Hubungi Superadmin.');
         }
-        return verifyHash(password, siswa.password_salt, siswa.password_hash).then(function (ok) {
+        return verifikasi(password, siswa).then(function (ok) {
           if (!ok) throw new Error('Nama pengguna atau kata sandi salah.');
           var sekolahSiswa = EkskulStore.find('schools', siswa.sekolah_id);
           return saveSession({
@@ -856,7 +1116,7 @@ var EkskulAuth = (function () {
       }
 
       // Akun superadmin memakai kredensial PB Trisula yang sudah ada.
-      return cekSuperadminPbts(uname, password).then(function (session) {
+      return cekSuperadminPbts(uname, password, tanpaVerifikasiSandi).then(function (session) {
         if (!session) throw new Error('Nama pengguna atau kata sandi salah.');
         return saveSession(session);
       });
@@ -887,6 +1147,9 @@ var EkskulAuth = (function () {
     requireRole: requireRole,
     normalizeUsername: normalizeUsername,
     verifyHash: verifyHash,
+    terapkanSandi: terapkanSandi,
+    aktifkanAkun: aktifkanAkun,
+    aturSandiPertama: aturSandiPertama,
     gantiPasswordSendiri: gantiPasswordSendiri,
     makeSalt: EkskulHash.makeSalt,
     hash: EkskulHash.hash
@@ -956,6 +1219,39 @@ var EkskulData = (function () {
     return !!bySiswa && !milikSendiri(bySiswa);
   }
 
+  // Membuat akun Supabase Auth untuk pendaftaran mandiri (tanpa JWT
+  // pengelola) lewat aksi 'daftar' Edge Function yang dibatasi laju. Kata
+  // sandi yang diketik pendaftar langsung menjadi kata sandi akunnya.
+  // Gagal membuat akun TIDAK menggagalkan pendaftaran - pengelola tetap
+  // dapat mengaktifkan lewat "Buat atau Perbaiki Akun Login".
+  function daftarAkunPublik(rekam, koleksi, password, menunggu) {
+    if (!rekam) return Promise.resolve(false);
+    if (typeof AkunAuth === 'undefined' || !AkunAuth || !AkunAuth.daftar) {
+      return Promise.resolve(false);
+    }
+    return AkunAuth.daftar({
+      username: rekam.username,
+      passwordBaru: password,
+      role: ({ eks_sekolah: 'sekolah', eks_guru: 'guru', eks_pelatih: 'pelatih', eks_siswa: 'siswa' })[koleksi] || 'siswa',
+      nama: rekam.nama || '',
+      recordId: String(rekam.id),
+      koleksi: koleksi,
+      idSiswa: rekam.id_siswa || '',
+      sekolahId: rekam.sekolah_id || '',
+      status: rekam.status || 'aktif',
+      menunggu: !!menunggu
+    }).then(function (r) {
+      EkskulStore.update(koleksi === 'eks_sekolah' ? 'schools' : koleksi === 'eks_guru' ? 'teachers'
+        : koleksi === 'eks_pelatih' ? 'coaches' : 'students', rekam.id, {
+        userId: r.userId,
+        akun_login: menunggu ? 'menunggu' : 'aktif'
+      });
+      return true;
+    }, function () {
+      return false;
+    });
+  }
+
   // Pendaftaran sekolah oleh tamu: status "menunggu" sampai disetujui.
   function daftarSekolah(payload) {
     if (usernameTaken(payload.username)) {
@@ -966,13 +1262,16 @@ var EkskulData = (function () {
     }
     var salt = EkskulHash.makeSalt();
     return EkskulHash.hash(payload.password, salt).then(function (hash) {
-      return EkskulStore.insert('schools', {
+      var rekam = EkskulStore.insert('schools', {
         nama: String(payload.nama || '').trim(),
         alamat: String(payload.alamat || '').trim(),
         username: EkskulAuth.normalizeUsername(payload.username),
         password_hash: hash,
         password_salt: salt,
         status: 'menunggu'
+      });
+      return daftarAkunPublik(rekam, 'eks_sekolah', payload.password, true).then(function () {
+        return EkskulStore.find('schools', rekam.id) || rekam;
       });
     });
   }
@@ -1000,7 +1299,7 @@ var EkskulData = (function () {
     }
     var salt = EkskulHash.makeSalt();
     return EkskulHash.hash(payload.password, salt).then(function (hash) {
-      return EkskulStore.insert('students', {
+      var rekam = EkskulStore.insert('students', {
         id_siswa: EkskulStore.nextSiswaId(),
         nama: String(payload.nama || '').trim(),
         kelas: String(payload.kelas || '').trim(),
@@ -1011,6 +1310,10 @@ var EkskulData = (function () {
         password_hash: hash,
         password_salt: salt,
         status: 'aktif'
+      });
+      // Siswa langsung aktif - akun loginnya juga langsung dibuat.
+      return daftarAkunPublik(rekam, 'eks_siswa', payload.password, false).then(function () {
+        return EkskulStore.find('students', rekam.id) || rekam;
       });
     });
   }
@@ -1034,7 +1337,7 @@ var EkskulData = (function () {
     }
     var salt = EkskulHash.makeSalt();
     return EkskulHash.hash(payload.password, salt).then(function (hash) {
-      return EkskulStore.insert('teachers', {
+      var rekam = EkskulStore.insert('teachers', {
         nama: String(payload.nama || '').trim(),
         no_hp: String(payload.no_hp || '').trim(),
         sekolah_id: sekolah.id,
@@ -1042,6 +1345,9 @@ var EkskulData = (function () {
         password_hash: hash,
         password_salt: salt,
         status: 'menunggu'
+      });
+      return daftarAkunPublik(rekam, 'eks_guru', payload.password, true).then(function () {
+        return EkskulStore.find('teachers', rekam.id) || rekam;
       });
     });
   }

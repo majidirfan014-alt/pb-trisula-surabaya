@@ -31,8 +31,32 @@ var SupabaseAuth = (function () {
     return null;
   }
 
+  // HARUS sama dengan js/akun-auth.js -> emailDari() dan
+  // supabase/functions/admin-manage-user -> emailDari(). Bila modul
+  // AkunAuth sudah termuat, gunakan itu sebagai satu-satunya sumber.
   function emailDari(username) {
+    if (typeof AkunAuth !== 'undefined' && AkunAuth && typeof AkunAuth.emailDari === 'function') {
+      return AkunAuth.emailDari(username);
+    }
     return String(username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@pbtrisula.local';
+  }
+
+  // Pesan kegagalan login dalam Bahasa Indonesia (Langkah 4). Supabase
+  // sengaja menyamakan pesan untuk "tidak terdaftar" dan "sandi salah" -
+  // kita ikut menyamakannya agar tidak membocorkan keberadaan akun.
+  function pesanLogin(e) {
+    var pesan = String((e && e.message) || '');
+    var status = e && e.status;
+    if (/network|fetch failed|failed to fetch|load failed/i.test(pesan)) {
+      return 'Tidak dapat terhubung, coba lagi.';
+    }
+    if (status === 429 || /rate|too many/i.test(pesan)) {
+      return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
+    }
+    if (status >= 500) {
+      return 'Tidak dapat terhubung, coba lagi.';
+    }
+    return 'Nama pengguna atau kata sandi salah.';
   }
 
   function simpan(s) {
@@ -115,34 +139,46 @@ var SupabaseAuth = (function () {
       body: { email: email, password: String(password || '') }
     }).then(function (r) {
       if (!r.ok) {
-        var msg = (r.data && (r.data.error_description || r.data.msg || r.data.message)) || ('HTTP ' + r.status);
-        var e = new Error(msg);
+        // Pesan asli Supabase (berbahasa Inggris) TIDAK ditampilkan apa
+        // adanya - diganti pesan Indonesia yang tidak membocorkan apakah
+        // akunnya terdaftar (Langkah 4).
+        var e = new Error(pesanLogin({ message: (r.data && (r.data.error_description || r.data.msg || r.data.message)) || '', status: r.status }));
         e.status = r.status;
         e.kode = r.status === 400 || r.status === 401 ? 'sandi-salah' : 'galat';
         throw e;
       }
+      var pengguna = r.data.user || null;
       simpan({
         access_token: r.data.access_token,
         refresh_token: r.data.refresh_token,
         expires_at: Date.now() + Number(r.data.expires_in || 3600) * 1000,
-        user: r.data.user || null
+        user: pengguna
       });
       return {
-        userId: r.data.user && r.data.user.id,
+        userId: pengguna && pengguna.id,
         email: email,
-        username: String(username || '').trim().toLowerCase()
+        username: String(username || '').trim().toLowerCase(),
+        meta: (pengguna && pengguna.user_metadata) || {}
       };
+    }, function (e) {
+      // Galat jaringan / CORS - bukan salah kata sandi.
+      throw new Error(pesanLogin(e));
     });
   }
 
-  // Ganti kata sandi milik sendiri (dipakai menu "Ganti Kata Sandi").
+  // Ganti kata sandi milik sendiri (dipakai menu "Ganti Kata Sandi" dan
+  // alur "wajib ganti kata sandi saat login pertama"). Sekaligus membersihkan
+  // penanda wajib_ganti_sandi di metadata akun.
   function gantiSandi(passwordBaru) {
     return segarkan().then(function (t) {
       if (!t) return Promise.reject(new Error('Sesi login tidak valid. Silakan masuk kembali.'));
       return panggil('/auth/v1/user', {
         method: 'PUT',
         token: t,
-        body: { password: String(passwordBaru || '') }
+        body: {
+          password: String(passwordBaru || ''),
+          data: { wajib_ganti_sandi: false }
+        }
       }).then(function (r) {
         if (!r.ok) {
           throw new Error((r.data && (r.data.msg || r.data.message)) || 'Gagal mengganti kata sandi.');
@@ -195,6 +231,7 @@ var SupabaseAuth = (function () {
 
   return {
     emailDari: emailDari,
+    pesanLogin: pesanLogin,
     login: login,
     logout: logout,
     token: token,

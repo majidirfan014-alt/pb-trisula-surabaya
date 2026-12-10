@@ -137,12 +137,23 @@ var PagesAuth = (function () {
 
     var panelAtur = document.getElementById('atur-sandi-panel');
     var formAtur = document.getElementById('atur-sandi-form');
-    var targetAtur = null; // { userId, username }
+    var targetAtur = null; // { userId, username, sandiSementara }
 
     function tampilkanAturSandi(info) {
-      targetAtur = { userId: info.userId, username: info.username };
+      targetAtur = {
+        userId: info.userId,
+        username: info.username,
+        sandiSementara: !!info.sandiSementara
+      };
       var akun = document.getElementById('atur-sandi-akun');
       if (akun) akun.textContent = info.username || info.nama || '-';
+      var infoTeks = document.getElementById('atur-sandi-info');
+      if (infoTeks) {
+        infoTeks.innerHTML = info.sandiSementara
+          ? 'Anda masuk memakai kata sandi sementara.<br>Buat kata sandi baru (minimal 6 karakter) untuk melanjutkan.'
+          : 'Akun <b id="atur-sandi-akun">' + Utils.esc(info.username || info.nama || '-') +
+            '</b> belum memiliki kata sandi.<br>Buat kata sandi baru untuk melanjutkan.';
+      }
       form.hidden = true;
       if (panelAtur) panelAtur.hidden = false;
       var f = document.getElementById('f-sandi-baru');
@@ -195,6 +206,9 @@ var PagesAuth = (function () {
     UI.bindSubmit(form, function () {
       Utils.clearErrors(form);
       var data = Utils.formData(form);
+      // Bersihkan input nama pengguna otomatis: trim; huruf besar/kecil
+      // diabaikan di dalam Auth (pemetaan selalu bentuk bersih).
+      data.username = String(data.username || '').trim();
       var errors = {};
       if (!data.username) errors.username = 'Nama pengguna wajib diisi.';
       if (!data.password) errors.password = 'Kata sandi wajib diisi.';
@@ -211,13 +225,17 @@ var PagesAuth = (function () {
         if (hasil && hasil.perluAturSandi) {
           if (btn) btn.textContent = 'Masuk';
           tampilkanAturSandi(hasil);
-          Utils.toast('Akun ini belum memiliki kata sandi. Silakan buat kata sandi baru.', 'info');
+          Utils.toast(hasil.sandiSementara
+            ? 'Anda memakai kata sandi sementara. Silakan buat kata sandi baru.'
+            : 'Akun ini belum memiliki kata sandi. Silakan buat kata sandi baru.', 'info');
           return;
         }
         Utils.toast('Selamat datang, ' + hasil.nama + '!', 'success');
         window.location.replace(redirectForRole());
       }).catch(function (err) {
-        Utils.toast(err.message, 'danger');
+        // Pesan sudah dalam Bahasa Indonesia dan tidak membocorkan apakah
+        // akunnya terdaftar (lihat SupabaseAuth.pesanLogin).
+        Utils.toast((err && err.message) || 'Nama pengguna atau kata sandi salah.', 'danger');
         if (btn) btn.textContent = 'Masuk';
       });
     });
@@ -552,7 +570,7 @@ var PagesAuth = (function () {
       Docs.viewerHtml(docs) +
       '</div>' +
       '<div class="notice ok mt-3" style="text-align:left">' + UI.icon('info', 20) +
-      '<div>Akun Anda sudah aktif. Silakan masuk menggunakan ID login <b>' + Utils.esc(username) + '</b> dan kata sandi yang dibuat.</div></div>' +
+      '<div>Pendaftaran Anda <b>menunggu persetujuan pengelola</b>. Setelah disetujui, silakan masuk menggunakan ID login <b>' + Utils.esc(username) + '</b> dan kata sandi yang dibuat.</div></div>' +
       '<a class="btn btn-block mt-2" href="login.html">Masuk Sekarang</a>' +
       '<a class="btn btn-ghost btn-block mt-1" href="index.html">Ke Beranda</a>' +
       '</div></div>';
